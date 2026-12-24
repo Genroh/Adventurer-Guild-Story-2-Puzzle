@@ -1,0 +1,1216 @@
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Copy,
+  Pencil,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  CLASS_MAP,
+  CLASSES,
+  ITEM_CATEGORIES,
+  LOADOUT_TEMPLATES,
+  NORMAL_TITLES,
+  PERSONALITIES,
+  PERSONALITY_MAP,
+  RACES,
+  RACE_MAP,
+  SUPER_RARE_TITLES,
+  VERIFIED_STAT_LABELS,
+} from '../data/catalog';
+import type {
+  EquipmentItem,
+  EquippedEntry,
+  ItemCategory,
+  LoadoutTemplate,
+  SavedBuild,
+  VerifiedStats,
+} from '../types';
+import {
+  ARMOR_CUT_TIERS,
+  analyzeLoadout,
+  computeEntryStats,
+  computeSlotBreakdown,
+  getEntryDisplayName,
+} from '../utils/calculator';
+import { useItemRegistry } from '../utils/itemRegistry';
+import { GemPickerModal } from './GemPickerModal';
+import { ItemEditorModal } from './ItemEditorModal';
+import { StatsSummaryCard } from './StatsSummaryCard';
+import {
+  playEquipSound,
+  playErrorSound,
+  playSuperRareSound,
+  playTitleSound,
+  playUnequipSound,
+} from '../utils/sound';
+
+interface BuilderViewProps {
+  raceId: string;
+  mainClassId: string;
+  subClassId: string;
+  personalityId: string;
+  level: number;
+  slotOffset: number;
+  baseStats: VerifiedStats;
+  equipped: EquippedEntry[];
+  savedBuilds: SavedBuild[];
+  onUpdateDraft: (patch: {
+    raceId?: string;
+    mainClassId?: string;
+    subClassId?: string;
+    personalityId?: string;
+    level?: number;
+    slotOffset?: number;
+    baseStats?: VerifiedStats;
+    equipped?: EquippedEntry[];
+  }) => void;
+  onSaveBuilds: (builds: SavedBuild[]) => void;
+}
+
+const STAT_DISPLAY_ORDER: (keyof VerifiedStats)[] = [
+  'atk',
+  'hitPct',
+  'critPct',
+  'hits',
+  'def',
+  'eva',
+  'mag',
+  'heal',
+  'mdef',
+  'hp',
+  'trap',
+  'str',
+  'wis',
+  'spr',
+  'vit',
+  'agi',
+  'luk',
+];
+
+function formatStatBadges(stats: VerifiedStats): string {
+  return STAT_DISPLAY_ORDER.map((k) => {
+    const v = stats[k];
+    if (v === undefined || v === 0) return null;
+    const meta = VERIFIED_STAT_LABELS[k];
+    return `${meta.short}${v > 0 ? '+' : ''}${v}${meta.unit}`;
+  })
+    .filter(Boolean)
+    .join(' ');
+}
+
+let uid = 1;
+const makeUid = () => `ld_${Date.now()}_${++uid}`;
+
+export function BuilderView({
+  raceId,
+  mainClassId,
+  subClassId,
+  personalityId,
+  level,
+  slotOffset,
+  baseStats,
+  equipped,
+  savedBuilds,
+  onUpdateDraft,
+  onSaveBuilds,
+}: BuilderViewProps) {
+  const {
+    items,
+    itemMap,
+    gemItems,
+    overrideIds,
+    customIds,
+    saveOverride,
+    addCustomItem,
+    resetItem,
+    deleteCustomItem,
+  } = useItemRegistry();
+
+  const [category, setCategory] = useState<'すべて' | ItemCategory>('すべて');
+  const [query, setQuery] = useState('');
+  const [buildName, setBuildName] = useState('');
+  const [notice, setNotice] = useState<string | null>(null);
+  const [gemPickerEntryId, setGemPickerEntryId] = useState<string | null>(null);
+  const [editorState, setEditorState] = useState<{
+    isOpen: boolean;
+    mode: 'create' | 'edit';
+    item: EquipmentItem | null;
+  }>({ isOpen: false, mode: 'create', item: null });
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), 2400);
+    return () => window.clearTimeout(t);
+  }, [notice]);
+
+  const currentRace = RACE_MAP[raceId] ?? RACES[0];
+  const currentPersonality = PERSONALITY_MAP[personalityId] ?? PERSONALITIES[0];
+
+  const analysis = useMemo(
+    () =>
+      analyzeLoadout(
+        raceId,
+        mainClassId,
+        subClassId,
+        personalityId,
+        level,
+        slotOffset,
+        equipped,
+        itemMap,
+        baseStats
+      ),
+    [raceId, mainClassId, subClassId, personalityId, level, slotOffset, equipped, itemMap, baseStats]
+  );
+
+  const maxSlots = analysis.slotBreakdown.total;
+  const gemPickerEntry = gemPickerEntryId
+    ? equipped.find((e) => e.instanceId === gemPickerEntryId) ?? null
+    : null;
+
+  const catalogItems = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return items.filter((item) => {
+      if (category !== 'すべて' && item.category !== category) return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.category.includes(q) ||
+        item.sourceNote.toLowerCase().includes(q) ||
+        item.skills.some((s) => s.label.toLowerCase().includes(q))
+      );
+    });
+  }, [items, category, query]);
+
+  function handleEquip(itemId: string) {
+    if (equipped.length >= maxSlots) {
+      playErrorSound();
+      setNotice(`装備枠上限（${maxSlots}枠）に達しています`);
+      return;
+    }
+    onUpdateDraft({
+      equipped: [
+        ...equipped,
+        {
+          instanceId: makeUid(),
+          itemId,
+          normalTitleId: 'none',
+          superRareId: null,
+          gemModId: null,
+        },
+      ],
+    });
+    playEquipSound();
+  }
+
+  function handleRemove(instanceId: string) {
+    onUpdateDraft({ equipped: equipped.filter((e) => e.instanceId !== instanceId) });
+    playUnequipSound();
+  }
+
+  function handleMove(index: number, delta: -1 | 1) {
+    const target = index + delta;
+    if (target < 0 || target >= equipped.length) return;
+    const next = [...equipped];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    onUpdateDraft({ equipped: next });
+    playTitleSound();
+  }
+
+  function handleApplyTemplate(tpl: LoadoutTemplate) {
+    onUpdateDraft({
+      raceId: tpl.raceId,
+      mainClassId: tpl.mainClassId,
+      subClassId: tpl.subClassId,
+      personalityId: tpl.personalityId,
+      level: tpl.level,
+      slotOffset: tpl.slotOffset,
+      equipped: tpl.equipped.map((e) => ({ ...e, instanceId: makeUid() })),
+    });
+    playSuperRareSound();
+    setNotice(`「${tpl.name}」を読み込みました`);
+  }
+
+  function handleSaveBuild() {
+    const name =
+      buildName.trim() || `${CLASS_MAP[mainClassId]?.name ?? '構成'}（${equipped.length}枠）`;
+    const record: SavedBuild = {
+      id: makeUid(),
+      name,
+      raceId,
+      mainClassId,
+      subClassId,
+      personalityId,
+      level,
+      slotOffset,
+      baseStats: Object.keys(baseStats).length > 0 ? { ...baseStats } : undefined,
+      equipped: equipped.map((e) => ({ ...e })),
+      updatedAt: Date.now(),
+    };
+    onSaveBuilds([record, ...savedBuilds]);
+    setBuildName('');
+    playTitleSound();
+    setNotice(`「${name}」を保存しました`);
+  }
+
+  function handleLoadBuild(b: SavedBuild) {
+    onUpdateDraft({
+      raceId: b.raceId,
+      mainClassId: b.mainClassId,
+      subClassId: b.subClassId,
+      personalityId: b.personalityId,
+      level: b.level,
+      slotOffset: b.slotOffset,
+      baseStats: b.baseStats ?? {},
+      equipped: b.equipped.map((e) => ({ ...e, instanceId: makeUid() })),
+    });
+    playTitleSound();
+    setNotice(`「${b.name}」を読み込みました`);
+  }
+
+  async function handleCopySummary() {
+    const sb = analysis.slotBreakdown;
+    const cs = analysis.computedStats;
+    const statLine = STAT_DISPLAY_ORDER.map((k) => {
+      const val = cs[k].final;
+      if (val === 0) return null;
+      const meta = VERIFIED_STAT_LABELS[k];
+      return `${meta.short}${val > 0 ? '+' : ''}${val}${meta.unit}`;
+    })
+      .filter(Boolean)
+      .join(' ');
+    const lines = [
+      `【${currentRace.name} Lv${level} / 現職:${CLASS_MAP[mainClassId]?.name} / 前職:${CLASS_MAP[subClassId]?.name} / 個性:${currentPersonality.name}】`,
+      `枠数: ${equipped.length}/${sb.total}（Lv枠${sb.normalLevelSlots}${sb.hasSlotTalent ? `+才能+${sb.talentBonus}` : ''}+種族${sb.raceBonus}+現職${sb.mainClassBonus}+前職${sb.subClassBonus}+個性${sb.personalityBonus}${sb.manualOffset !== 0 ? `+補正${sb.manualOffset}` : ''}）`,
+      ...(statLine ? [`ステータス計算: ${statLine}`] : []),
+      `物理軽減合計: -${analysis.physCutPct}% / 攻撃威力: +${analysis.atkAmpPct}% / 魔法威力: +${analysis.magAmpPct}% / 必殺威力: +${analysis.critAmpPct}%`,
+      `アイテム獲得+: +${analysis.lootAddPct}% / アイテム獲得倍増: ×${analysis.lootMultFactor.toFixed(2)} / 称号付与+: +${analysis.titleAddPct}%`,
+      ...(analysis.duplicateSkills.length > 0
+        ? [`重複無効(${analysis.duplicateSkills.length}件): ${analysis.duplicateSkills.map((d) => d.label).join(', ')}`]
+        : ['重複スキルなし']),
+      '--- 装備 ---',
+      ...equipped.map((e, i) => `${i + 1}. ${getEntryDisplayName(e, itemMap)}`),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      playTitleSound();
+      setNotice('編成テキストをコピーしました');
+    } catch {
+      playErrorSound();
+      setNotice('コピーに失敗しました');
+    }
+  }
+
+  return (
+    <main className="animate-panel-enter mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+      {/* Intro & Character Config */}
+      <section className="mb-6 rounded-xl border border-white/10 bg-[#151C25] p-5">
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-4">
+          <div>
+            <h1 className="font-display text-2xl font-semibold text-[#F8FAFC]">
+              装備パズル・スキル重複チェッカー
+            </h1>
+            <p className="mt-1 text-xs leading-relaxed text-[#94A3B8]">
+              種族・現職・前職・個性・装備・超レア・宝石改造を組み合わせ、完全同名スキルの重複や加算/乗算倍率を確認できます。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopySummary}
+              className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-white/15 bg-[#1B2430] px-3 py-1.5 text-xs font-medium text-[#E2E8F0] hover:border-[#D99B26]/55"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              <span>テキスト出力</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onUpdateDraft({ equipped: [] });
+                playUnequipSound();
+              }}
+              className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-white/15 bg-[#1B2430] px-3 py-1.5 text-xs text-[#CBD5E1] hover:text-[#F8FAFC]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>装備全解除</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Character Selectors */}
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+          <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
+            <span>種族</span>
+            <select
+              value={raceId}
+              onChange={(e) => {
+                const nextRaceId = e.target.value;
+                const nextRace = RACE_MAP[nextRaceId];
+                const nextLv = nextRace ? Math.min(level, nextRace.maxLv) : level;
+                onUpdateDraft({ raceId: nextRaceId, level: nextLv });
+              }}
+              className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
+            >
+              {RACES.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                  {r.slotBonus > 0 ? ` (+${r.slotBonus}枠)` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
+            <span>現職</span>
+            <select
+              value={mainClassId}
+              onChange={(e) => onUpdateDraft({ mainClassId: e.target.value })}
+              className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
+            >
+              {CLASSES.filter((c) => c.id !== 'none').map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                  {c.slotBonus > 0
+                    ? ` (+${c.slotBonus}枠)`
+                    : c.hasSlotTalent
+                      ? ' (才能枠)'
+                      : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
+            <span>前職</span>
+            <select
+              value={subClassId}
+              onChange={(e) => onUpdateDraft({ subClassId: e.target.value })}
+              className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
+            >
+              {CLASSES.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                  {c.slotBonus > 0
+                    ? ` (+${c.slotBonus}枠)`
+                    : c.hasSlotTalent
+                      ? ' (才能枠)'
+                      : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
+            <span>個性</span>
+            <select
+              value={personalityId}
+              onChange={(e) => onUpdateDraft({ personalityId: e.target.value })}
+              className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
+            >
+              {PERSONALITIES.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {p.slotBonus > 0 ? ` (+${p.slotBonus}枠)` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="flex items-center gap-1.5 text-xs text-[#94A3B8]">
+            <label htmlFor="builder-level" className="whitespace-nowrap">
+              Lv
+            </label>
+            <input
+              id="builder-level"
+              type="number"
+              min={1}
+              max={currentRace.maxLv}
+              value={level}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (!Number.isFinite(v)) return;
+                onUpdateDraft({ level: Math.max(1, Math.min(currentRace.maxLv, Math.trunc(v))) });
+              }}
+              className="font-mono-num w-16 rounded border border-white/15 bg-[#0E1319] px-2 py-1.5 text-xs text-[#F1F5F9]"
+            />
+            <button
+              type="button"
+              onClick={() => onUpdateDraft({ level: currentRace.maxLv })}
+              className="cursor-pointer whitespace-nowrap rounded border border-white/15 bg-[#1B2430] px-2 py-1 text-[11px] text-[#CBD5E1] hover:border-[#D99B26]/60 hover:text-[#FDE68A]"
+            >
+              最大{currentRace.maxLv}
+              {!currentRace.maxLvVerified ? '*' : ''}
+            </button>
+          </div>
+
+          <label className="flex items-center gap-1.5 text-xs text-[#94A3B8]">
+            <span className="whitespace-nowrap">枠補正</span>
+            <select
+              value={slotOffset}
+              onChange={(e) => onUpdateDraft({ slotOffset: Number(e.target.value) })}
+              className="font-mono-num cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2 py-1.5 text-xs text-[#F1F5F9]"
+            >
+              {[-10, -8, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8, 10].map((n) => (
+                <option key={n} value={n}>
+                  {n > 0 ? `+${n}` : n}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
+        {/* Auto-calculated Slot Breakdown & Selected Personality Note */}
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-lg border border-white/8 bg-[#10161E] px-3.5 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[#CBD5E1]">
+            <span className="text-[#94A3B8]">自動計算 装備可能数:</span>
+            <strong className="font-mono-num text-sm text-[#E5AA38]">
+              {analysis.slotBreakdown.total}枠
+            </strong>
+            <span className="font-mono-num text-[11px] text-[#94A3B8]">
+              = Lv基本{analysis.slotBreakdown.normalLevelSlots}
+              {analysis.slotBreakdown.hasSlotTalent &&
+                ` + [才能]+${analysis.slotBreakdown.talentBonus}（Lv枠${analysis.slotBreakdown.levelSlots}）`}
+              {analysis.slotBreakdown.raceBonus > 0 && ` + 種族${analysis.slotBreakdown.raceBonus}`}
+              {analysis.slotBreakdown.mainClassBonus > 0 &&
+                ` + 現職${analysis.slotBreakdown.mainClassBonus}`}
+              {analysis.slotBreakdown.subClassBonus > 0 &&
+                ` + 前職${analysis.slotBreakdown.subClassBonus}`}
+              {analysis.slotBreakdown.personalityBonus > 0 &&
+                ` + 個性${analysis.slotBreakdown.personalityBonus}`}
+              {analysis.slotBreakdown.manualOffset !== 0 &&
+                ` + 手動補正${analysis.slotBreakdown.manualOffset > 0 ? '+' : ''}${analysis.slotBreakdown.manualOffset}`}
+            </span>
+            {analysis.slotBreakdown.duplicateSlotBonuses.map((dup) => (
+              <span
+                key={`${dup.sourceName}-${dup.bonus}`}
+                title={`重複無効（既に有効: ${dup.firstSourceName}）`}
+                className="font-mono-num text-[11px] text-rose-300/90 line-through decoration-rose-400/80"
+              >
+                {dup.sourceName} [+{dup.bonus}]
+                <span className="ml-1 inline-block no-underline text-rose-400">(重複無効)</span>
+              </span>
+            ))}
+          </div>
+          {currentPersonality.id !== 'none' && (
+            <p className="text-[11px] text-[#94A3B8]">
+              個性「<span className="text-[#E2E8F0]">{currentPersonality.name}</span>」:{' '}
+              {currentPersonality.note}
+            </p>
+          )}
+        </div>
+
+        {/* Starter Templates */}
+        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-white/5 pt-3.5 text-xs">
+          <span className="text-[#94A3B8]">参考構成を読み込む:</span>
+          {LOADOUT_TEMPLATES.map((tpl) => (
+            <button
+              key={tpl.id}
+              type="button"
+              onClick={() => handleApplyTemplate(tpl)}
+              title={tpl.summary}
+              className="cursor-pointer whitespace-nowrap rounded border border-white/15 bg-[#1B2430] px-2.5 py-1 text-xs text-[#CBD5E1] transition-colors hover:border-[#D99B26]/60 hover:text-[#FDE68A]"
+            >
+              {tpl.name}
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {notice && (
+        <div
+          role="status"
+          className="mb-4 rounded-md border border-[#D99B26]/40 bg-[#1B2430] px-4 py-2 text-xs text-[#FDE68A]"
+        >
+          {notice}
+        </div>
+      )}
+
+      {/* 3-Column Workbench */}
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[350px_minmax(0,1fr)_370px]">
+        {/* Left Column: Calculated Stats, Aggregated Skill Math & Duplicate Checker */}
+        <aside className="space-y-5 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:pr-1">
+          <StatsSummaryCard
+            computedStats={analysis.computedStats}
+            baseStats={baseStats}
+            unappliedStatNotes={analysis.unappliedStatNotes}
+            onChangeBaseStats={(next) => onUpdateDraft({ baseStats: next })}
+          />
+
+          <section className="rounded-xl border border-white/10 bg-[#151C25] p-5">
+            <h2 className="font-display mb-3 text-lg font-semibold text-[#F8FAFC]">
+              有効スキル集計
+            </h2>
+
+            {analysis.warnings.length > 0 && (
+              <div className="mb-4 space-y-1.5 rounded-md border border-rose-500/35 bg-rose-950/30 p-3 text-xs text-rose-200">
+                {analysis.warnings.map((w, i) => (
+                  <p key={i} className="flex items-start gap-1.5">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-400" />
+                    <span>{w}</span>
+                  </p>
+                ))}
+              </div>
+            )}
+
+            <dl className="space-y-2 text-xs">
+              <div className="flex items-baseline justify-between border-b border-white/5 pb-1.5">
+                <dt className="text-[#94A3B8]">物理ダメージ軽減（加算）</dt>
+                <dd className="font-mono-num font-semibold text-[#34D399]">
+                  -{analysis.physCutPct}%
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between border-b border-white/5 pb-1.5">
+                <dt className="text-[#94A3B8]">攻撃威力の増減（加算）</dt>
+                <dd className="font-mono-num font-semibold text-[#F8FAFC]">
+                  +{analysis.atkAmpPct}%
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between border-b border-white/5 pb-1.5">
+                <dt className="text-[#94A3B8]">魔法威力の増減（加算）</dt>
+                <dd className="font-mono-num font-semibold text-[#F8FAFC]">
+                  +{analysis.magAmpPct}%
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between border-b border-white/5 pb-1.5">
+                <dt className="text-[#94A3B8]">必殺威力の増減（加算）</dt>
+                <dd className="font-mono-num font-semibold text-[#F8FAFC]">
+                  +{analysis.critAmpPct}%
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between border-b border-white/5 pb-1.5">
+                <dt className="text-[#94A3B8]">ブレス威力の増減（加算）</dt>
+                <dd className="font-mono-num font-semibold text-[#F8FAFC]">
+                  +{analysis.breathAmpPct}%
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between border-b border-white/5 pb-1.5">
+                <dt className="text-[#94A3B8]">アイテム獲得+（加算）</dt>
+                <dd className="font-mono-num font-semibold text-[#E5AA38]">
+                  +{analysis.lootAddPct}%
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between border-b border-white/5 pb-1.5">
+                <dt className="text-[#94A3B8]">アイテム獲得倍増（乗算）</dt>
+                <dd className="font-mono-num font-semibold text-[#E5AA38]">
+                  ×{analysis.lootMultFactor.toFixed(2)}
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between border-b border-white/5 pb-1.5">
+                <dt className="text-[#94A3B8]">称号付与+（加算）</dt>
+                <dd className="font-mono-num font-medium text-[#CBD5E1]">
+                  +{analysis.titleAddPct}%
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between border-b border-white/5 pb-1.5">
+                <dt className="text-[#94A3B8]">獲得経験値+ / 倍率</dt>
+                <dd className="font-mono-num font-medium text-[#CBD5E1]">
+                  +{analysis.expAddPct}% / ×{analysis.expMultFactor.toFixed(2)}
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between border-b border-white/5 pb-1.5">
+                <dt className="text-[#94A3B8]">取得GP倍率</dt>
+                <dd className="font-mono-num font-medium text-[#CBD5E1]">
+                  ×{analysis.gpMultFactor.toFixed(2)}
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between">
+                <dt className="text-[#94A3B8]">成長倍率スキル</dt>
+                <dd className="font-mono-num font-medium text-[#FDE68A]">
+                  {analysis.growthValues.length > 0
+                    ? analysis.growthValues.map((v) => `×${v.toFixed(1)}`).join(' · ')
+                    : '—'}
+                </dd>
+              </div>
+            </dl>
+
+            {/* Armor Physical Cut Checklist */}
+            <div className="mt-5 border-t border-white/10 pt-4">
+              <p className="mb-2 text-xs font-medium text-[#CBD5E1]">
+                物理ダメージ軽減アーマー状況
+              </p>
+              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                {ARMOR_CUT_TIERS.map((tier) => {
+                  const has = analysis.armorCutTiers.includes(tier.value);
+                  return (
+                    <div
+                      key={tier.value}
+                      className={`flex items-center gap-1.5 rounded px-2 py-1 ${
+                        has
+                          ? 'bg-[#10B981]/15 text-[#6EE7B7]'
+                          : 'bg-[#0E1319] text-[#64748B]'
+                      }`}
+                    >
+                      <Check className={`h-3 w-3 shrink-0 ${has ? 'opacity-100' : 'opacity-25'}`} />
+                      <span className="font-mono-num truncate">
+                        {tier.label} {tier.name.split('アーマー')[0]}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* Duplicate Skills Panel */}
+          <section className="rounded-xl border border-white/10 bg-[#151C25] p-5">
+            <div className="mb-2.5 flex items-baseline justify-between">
+              <h2 className="font-display text-base font-semibold text-[#F8FAFC]">
+                同名スキルの重複判定
+              </h2>
+              <span
+                className={`font-mono-num text-xs ${
+                  analysis.duplicateSkills.length > 0 ? 'text-rose-400' : 'text-[#34D399]'
+                }`}
+              >
+                {analysis.duplicateSkills.length > 0
+                  ? `${analysis.duplicateSkills.length}件 重複`
+                  : '重複なし'}
+              </span>
+            </div>
+
+            {analysis.duplicateSkills.length === 0 ? (
+              <p className="text-xs text-[#94A3B8]">
+                完全一致するスキルは検出されていません。
+              </p>
+            ) : (
+              <ul className="space-y-1.5 text-xs">
+                {analysis.duplicateSkills.map((d, idx) => (
+                  <li
+                    key={idx}
+                    className="rounded border border-rose-500/25 bg-rose-950/20 px-2.5 py-1.5"
+                  >
+                    <p className="font-mono-num text-rose-300 line-through">
+                      {d.label}
+                      <span className="ml-1.5 inline-block no-underline font-sans text-[10px] font-semibold text-rose-200">
+                        （無効）
+                      </span>
+                    </p>
+                    <p className="text-[11px] text-[#94A3B8]">無効化元: {d.sourceName}</p>
+                    {d.firstSourceName && (
+                      <p className="text-[10px] text-[#64748B]">
+                        有効元: {d.firstSourceName}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {/* Effective Unique Skills List */}
+            <div className="mt-4 border-t border-white/10 pt-3">
+              <div className="mb-1.5 flex items-baseline justify-between">
+                <p className="text-[11px] font-medium text-[#CBD5E1]">
+                  有効スキル一覧（重複除外後）
+                </p>
+                <span className="font-mono-num text-[11px] text-[#94A3B8]">
+                  {analysis.activeSkills.length}件
+                </span>
+              </div>
+              {analysis.activeSkills.length === 0 ? (
+                <p className="text-[11px] text-[#64748B]">—</p>
+              ) : (
+                <div className="max-h-40 space-y-1 overflow-y-auto pr-1 text-[11px]">
+                  {analysis.activeSkills.map((s, idx) => (
+                    <div
+                      key={`${s.label}_${idx}`}
+                      className="flex items-baseline justify-between gap-2 border-b border-white/5 pb-1 last:border-b-0"
+                    >
+                      <span className="font-mono-num truncate text-[#E5AA38]">{s.label}</span>
+                      <span className="shrink-0 max-w-[130px] truncate text-[10px] text-[#64748B]">
+                        {s.sourceName}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+          </section>
+
+          {/* Saved Builds */}
+          <section className="rounded-xl border border-white/10 bg-[#151C25] p-5">
+            <h2 className="font-display mb-3 text-base font-semibold text-[#F8FAFC]">
+              保存済み編成
+            </h2>
+            <div className="mb-3 flex gap-2">
+              <input
+                type="text"
+                value={buildName}
+                onChange={(e) => setBuildName(e.target.value)}
+                placeholder="編成名を入力"
+                className="min-w-0 flex-1 rounded-md border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F8FAFC] placeholder:text-[#64748B]"
+              />
+              <button
+                type="button"
+                onClick={handleSaveBuild}
+                className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md bg-[#D99B26] px-3 py-1.5 text-xs font-semibold text-[#0E1319] hover:bg-[#E5AA38]"
+              >
+                <Save className="h-3.5 w-3.5" />
+                <span>保存</span>
+              </button>
+            </div>
+            {savedBuilds.length === 0 ? (
+              <p className="py-2 text-xs text-[#64748B]">保存済みの編成はありません。</p>
+            ) : (
+              <div className="max-h-48 space-y-2 overflow-y-auto">
+                {savedBuilds.map((b) => (
+                  <div
+                    key={b.id}
+                    className="flex items-center justify-between gap-2 rounded border border-white/10 bg-[#18202B] px-3 py-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleLoadBuild(b)}
+                      className="min-w-0 flex-1 cursor-pointer text-left"
+                    >
+                      <p className="truncate text-xs font-medium text-[#F8FAFC] hover:text-[#E5AA38]">
+                        {b.name}
+                      </p>
+                      <p className="text-[11px] text-[#94A3B8]">
+                        {CLASS_MAP[b.mainClassId]?.name} Lv{b.level} · {b.equipped.length}/
+                        {
+                          computeSlotBreakdown(
+                            b.raceId,
+                            b.mainClassId,
+                            b.subClassId,
+                            b.personalityId,
+                            b.level,
+                            b.slotOffset
+                          ).total
+                        }
+                        枠
+                      </p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSaveBuilds(savedBuilds.filter((x) => x.id !== b.id));
+                        playUnequipSound();
+                      }}
+                      aria-label={`${b.name}を削除`}
+                      className="cursor-pointer p-1 text-[#64748B] hover:text-rose-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </aside>
+
+        {/* Center Column: Equipped Slots */}
+        <section className="flex flex-col rounded-xl border border-white/10 bg-[#151C25] p-5 lg:sticky lg:top-20 lg:h-[calc(100dvh-6rem)]">
+          <div className="mb-4 flex shrink-0 items-baseline justify-between border-b border-white/10 pb-3">
+            <div>
+              <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
+                装備スロット一覧
+              </h2>
+              <p className="mt-0.5 text-[11px] text-[#94A3B8]">
+                部位固定なし・装備可能数の範囲で自由に追加できます。
+              </p>
+            </div>
+            <span
+              className={`font-mono-num text-sm font-semibold ${
+                equipped.length > maxSlots ? 'text-rose-400' : 'text-[#E5AA38]'
+              }`}
+            >
+              {equipped.length} / {maxSlots} 枠
+            </span>
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
+            {equipped.map((entry, idx) => {
+              const item = itemMap[entry.itemId];
+              if (!item) return null;
+              const entryStats = computeEntryStats(entry, itemMap);
+              const statLine = formatStatBadges(entryStats);
+              const slotOccs = analysis.entrySkillStatuses[entry.instanceId] ?? [];
+              const disabledCount = slotOccs.filter((o) => o.isDuplicate).length;
+              const isOverridden = overrideIds.has(item.id);
+              const isCustom = customIds.has(item.id);
+
+              return (
+                <div
+                  key={entry.instanceId}
+                  className={`rounded-lg border p-3.5 ${
+                    entry.superRareId
+                      ? 'border-[#D99B26]/55 bg-[#1B2430]'
+                      : 'border-white/10 bg-[#18202B]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-[#94A3B8]">
+                        <span className="font-mono-num text-[#64748B]">
+                          #{String(idx + 1).padStart(2, '0')}
+                        </span>
+                        <span>{item.category}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{item.sourceNote}</span>
+                        {entry.normalTitleId !== 'none' && (() => {
+                          const nt = NORMAL_TITLES.find((t) => t.id === entry.normalTitleId);
+                          return nt ? (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono-num text-[#CBD5E1]">
+                                +{nt.plusMult.toFixed(2)}倍 / -{nt.minusMult.toFixed(2)}倍
+                              </span>
+                            </>
+                          ) : null;
+                        })()}
+                        {disabledCount > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-medium text-rose-400">
+                              重複無効 {disabledCount}件
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <p
+                        className={`mt-0.5 text-sm font-semibold ${
+                          entry.superRareId ? 'text-[#FDE68A]' : 'text-[#F8FAFC]'
+                        }`}
+                      >
+                        {getEntryDisplayName(entry, itemMap)}
+                        {isCustom && (
+                          <span className="ml-2 text-[10px] font-semibold text-sky-300">追加</span>
+                        )}
+                        {!isCustom && isOverridden && (
+                          <span className="ml-2 text-[10px] font-semibold text-[#34D399]">編集済</span>
+                        )}
+                        {!isCustom && !isOverridden && item.isEstimated && (
+                          <span className="ml-2 text-[10px] font-semibold text-[#FDE68A]">暫定</span>
+                        )}
+                      </p>
+                      {statLine && (
+                        <p className="font-mono-num mt-1 text-[11px] text-[#CBD5E1]">
+                          {statLine}
+                        </p>
+                      )}
+                      {slotOccs.length > 0 && (
+                        <div className="font-mono-num mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] leading-relaxed">
+                          {slotOccs.map((occ, sIdx) => (
+                            <span
+                              key={`${occ.label}_${sIdx}`}
+                              title={
+                                occ.isDuplicate && occ.firstSourceName
+                                  ? `重複無効（既に有効: ${occ.firstSourceName}）`
+                                  : '有効'
+                              }
+                              className={
+                                occ.isDuplicate
+                                  ? 'text-rose-300/75 line-through'
+                                  : 'text-[#E5AA38]'
+                              }
+                            >
+                              {occ.label}
+                              {occ.isDuplicate && (
+                                <span className="ml-0.5 inline-block font-sans text-[10px] no-underline text-rose-300">
+                                  (無効)
+                                </span>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditorState({ isOpen: true, mode: 'edit', item })
+                        }
+                        title="この装備の数値・スキルを修正"
+                        aria-label={`${item.name}を修正`}
+                        className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-white/10 text-[#94A3B8] hover:border-[#D99B26]/60 hover:text-[#FDE68A]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMove(idx, -1)}
+                        disabled={idx === 0}
+                        aria-label="上へ移動"
+                        className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-white/10 text-[#94A3B8] hover:text-[#F8FAFC] disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleMove(idx, 1)}
+                        disabled={idx === equipped.length - 1}
+                        aria-label="下へ移動"
+                        className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-white/10 text-[#94A3B8] hover:text-[#F8FAFC] disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemove(entry.instanceId)}
+                        aria-label="外す"
+                        className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded border border-white/10 text-[#94A3B8] hover:border-rose-400/50 hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Real Title, Super Rare & Gem Mod selectors */}
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/5 pt-2.5 text-[11px]">
+                    <label className="flex items-center gap-1.5 text-[#94A3B8]">
+                      <span>称号</span>
+                      <select
+                        value={entry.normalTitleId}
+                        onChange={(e) => {
+                          onUpdateDraft({
+                            equipped: equipped.map((x) =>
+                              x.instanceId === entry.instanceId
+                                ? { ...x, normalTitleId: e.target.value }
+                                : x
+                            ),
+                          });
+                          playTitleSound();
+                        }}
+                        className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2 py-1 text-xs text-[#F1F5F9]"
+                      >
+                        {NORMAL_TITLES.map((nt) => (
+                          <option key={nt.id} value={nt.id}>
+                            {nt.name} (×{nt.plusMult.toFixed(2)})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="flex items-center gap-1.5 text-[#D99B26]">
+                      <span>超レア</span>
+                      <select
+                        value={entry.superRareId ?? ''}
+                        onChange={(e) => {
+                          const val = e.target.value === '' ? null : e.target.value;
+                          onUpdateDraft({
+                            equipped: equipped.map((x) =>
+                              x.instanceId === entry.instanceId ? { ...x, superRareId: val } : x
+                            ),
+                          });
+                          if (val) playSuperRareSound();
+                          else playUnequipSound();
+                        }}
+                        className="max-w-[175px] cursor-pointer rounded border border-[#D99B26]/40 bg-[#0E1319] px-2 py-1 text-xs text-[#FDE68A]"
+                      >
+                        <option value="">なし</option>
+                        {SUPER_RARE_TITLES.map((sr) => (
+                          <option key={sr.id} value={sr.id}>
+                            {sr.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    {!item.isGem && (
+                      <div className="flex items-center gap-1.5 text-[#94A3B8]">
+                        <span>宝石改造</span>
+                        <button
+                          type="button"
+                          onClick={() => setGemPickerEntryId(entry.instanceId)}
+                          className={`inline-flex cursor-pointer items-center gap-1.5 rounded border px-2.5 py-1 text-xs transition-colors ${
+                            entry.gemModId
+                              ? 'border-[#34D399]/40 bg-[#0E1319] text-[#6EE7B7] hover:border-[#34D399]/70'
+                              : 'border-white/15 bg-[#0E1319] text-[#CBD5E1] hover:border-[#D99B26]/60 hover:text-[#FDE68A]'
+                          }`}
+                        >
+                          <Sparkles className="h-3 w-3 shrink-0" />
+                          <span>
+                            {entry.gemModId
+                              ? gemItems.find((g) => g.id === entry.gemModId)?.name ?? '不明'
+                              : '絞り込んで選択'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {equipped.length === 0 && (
+              <div className="rounded-lg border border-dashed border-white/15 py-12 text-center text-sm text-[#94A3B8]">
+                右側の装備一覧から追加するか、上部の参考構成を読み込んでください。
+              </div>
+            )}
+          </div>
+          <p className="mt-4 shrink-0 text-[11px] text-[#64748B]">
+            ※ゲーム内仕様メモ：超レア称号が付いた宝石を「宝石改造」の素材に使うと超レアごと消滅するためご注意ください。
+          </p>
+        </section>
+
+        {/* Right Column: Verified Equipment Catalog Picker */}
+        <section className="flex flex-col rounded-xl border border-white/10 bg-[#151C25] p-5 lg:sticky lg:top-20 lg:h-[calc(100dvh-6rem)]">
+          <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
+            <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
+              装備品を追加
+            </h2>
+            <button
+              type="button"
+              onClick={() => setEditorState({ isOpen: true, mode: 'create', item: null })}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#D99B26]/50 bg-[#D99B26]/15 px-2.5 py-1 text-[11px] font-medium text-[#FDE68A] hover:bg-[#D99B26]/25"
+            >
+              <Plus className="h-3 w-3" />
+              <span>未登録を追加</span>
+            </button>
+          </div>
+
+          <label className="relative mb-2.5 flex shrink-0 items-center">
+            <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#64748B]" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="装備名・スキル（例: 獲得 / 物理）"
+              className="w-full rounded-md border border-white/10 bg-[#0E1319] py-1.5 pl-8 pr-3 text-xs text-[#F8FAFC] placeholder:text-[#64748B]"
+            />
+          </label>
+
+          <div className="mb-3 flex shrink-0 gap-1.5 overflow-x-auto pb-1.5">
+            {(['すべて', ...ITEM_CATEGORIES] as const).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategory(cat)}
+                className={`cursor-pointer whitespace-nowrap shrink-0 rounded-md px-2.5 py-1 text-xs font-medium ${
+                  category === cat
+                    ? 'bg-[#D99B26] text-[#0E1319]'
+                    : 'bg-[#1B2430] text-[#94A3B8] hover:text-[#E2E8F0]'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
+            {catalogItems.map((item) => {
+              const statText = formatStatBadges(item.stats);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleEquip(item.id)}
+                  className="flex w-full cursor-pointer items-start justify-between gap-2.5 rounded-lg border border-white/10 bg-[#18202B] p-3 text-left transition-colors hover:border-[#D99B26]/55 hover:bg-[#1E2836]"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[11px] text-[#94A3B8]">
+                      {item.category} · {item.sourceNote}
+                    </p>
+                    <p className="mt-0.5 truncate text-sm font-medium text-[#F8FAFC]">
+                      {item.name}
+                      {customIds.has(item.id) && (
+                        <span className="ml-1.5 text-[10px] font-semibold text-sky-300">追加</span>
+                      )}
+                      {!customIds.has(item.id) && overrideIds.has(item.id) && (
+                        <span className="ml-1.5 text-[10px] font-semibold text-[#34D399]">編集済</span>
+                      )}
+                      {!customIds.has(item.id) && !overrideIds.has(item.id) && item.isEstimated && (
+                        <span className="ml-1.5 text-[10px] font-semibold text-[#FDE68A]">暫定</span>
+                      )}
+                    </p>
+                    {statText && (
+                      <p className="font-mono-num mt-0.5 text-[11px] text-[#CBD5E1]">
+                        {statText}
+                      </p>
+                    )}
+                    {item.skills.length > 0 && (
+                      <p className="font-mono-num mt-0.5 text-[11px] text-[#E5AA38]">
+                        {item.skills.map((s) => s.label).join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                  <span className="mt-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded bg-[#D99B26]/20 text-[#E5AA38]">
+                    <Plus className="h-3.5 w-3.5" />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+
+      <GemPickerModal
+        isOpen={gemPickerEntry !== null}
+        targetName={gemPickerEntry ? itemMap[gemPickerEntry.itemId]?.name ?? '装備' : ''}
+        normalTitleId={gemPickerEntry?.normalTitleId ?? 'none'}
+        currentGemId={gemPickerEntry?.gemModId ?? null}
+        onSelect={(gemId) => {
+          if (!gemPickerEntry) return;
+          onUpdateDraft({
+            equipped: equipped.map((x) =>
+              x.instanceId === gemPickerEntry.instanceId ? { ...x, gemModId: gemId } : x
+            ),
+          });
+          if (gemId) playTitleSound();
+          else playUnequipSound();
+        }}
+        onClose={() => setGemPickerEntryId(null)}
+      />
+
+      <ItemEditorModal
+        isOpen={editorState.isOpen}
+        mode={editorState.mode}
+        initialItem={editorState.item}
+        defaultCategory={category === 'すべて' ? '剣' : category}
+        isBuiltIn={editorState.item ? !customIds.has(editorState.item.id) : false}
+        isOverridden={editorState.item ? overrideIds.has(editorState.item.id) : false}
+        isCustom={editorState.item ? customIds.has(editorState.item.id) : false}
+        onSave={(payload, isNew) => {
+          if (isNew) {
+            const created = addCustomItem(payload as Omit<EquipmentItem, 'id'>);
+            if (equipped.length < maxSlots) {
+              onUpdateDraft({
+                equipped: [
+                  ...equipped,
+                  {
+                    instanceId: makeUid(),
+                    itemId: created.id,
+                    normalTitleId: 'none',
+                    superRareId: null,
+                    gemModId: null,
+                  },
+                ],
+              });
+              playEquipSound();
+              setNotice(`「${created.name}」を追加して装備しました`);
+            } else {
+              playTitleSound();
+              setNotice(`「${created.name}」を追加しました（枠上限のため未装備）`);
+            }
+          } else {
+            saveOverride(payload as EquipmentItem);
+            playTitleSound();
+            setNotice(`「${payload.name}」を修正し、合計値を再計算しました`);
+          }
+        }}
+        onReset={(id) => {
+          resetItem(id);
+          setNotice('装備データを初期値に戻しました');
+        }}
+        onDelete={(id) => {
+          deleteCustomItem(id);
+          onUpdateDraft({ equipped: equipped.filter((e) => e.itemId !== id) });
+          setNotice('追加装備を削除し、スロットからも外しました');
+        }}
+        onClose={() => setEditorState((prev) => ({ ...prev, isOpen: false }))}
+      />
+    </main>
+  );
+}
