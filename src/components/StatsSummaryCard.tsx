@@ -1,10 +1,12 @@
 import { ChevronDown, ChevronUp, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { VERIFIED_STAT_LABELS } from '../data/catalog';
-import type { StatBreakdownEntry, VerifiedStats } from '../types';
+import type { AdditionalDamageInfo, BasicStatKey, CharacterBaseInfo, StatBreakdownEntry, VerifiedStats } from '../types';
 
 interface StatsSummaryCardProps {
+  character: CharacterBaseInfo;
   computedStats: Record<keyof VerifiedStats, StatBreakdownEntry>;
+  additionalDamage: AdditionalDamageInfo;
   baseStats: VerifiedStats;
   unappliedStatNotes: string[];
   onChangeBaseStats: (next: VerifiedStats) => void;
@@ -45,8 +47,25 @@ function formatValue(val: number, unit: string, showPlus: boolean): string {
   return `${formatted}${unit}`;
 }
 
+const BASIC_ORDER: { key: BasicStatKey; label: string }[] = [
+  { key: 'str', label: '力' },
+  { key: 'wis', label: '知恵' },
+  { key: 'spr', label: '精神' },
+  { key: 'vit', label: '体力' },
+  { key: 'agi', label: '敏捷' },
+  { key: 'luk', label: '運' },
+];
+
+const SEX_LABEL: Record<CharacterBaseInfo['sex'], string> = {
+  male: '男性',
+  female: '女性',
+  unknown: '',
+};
+
 export function StatsSummaryCard({
+  character,
   computedStats,
+  additionalDamage,
   baseStats,
   unappliedStatNotes,
   onChangeBaseStats,
@@ -86,7 +105,7 @@ export function StatsSummaryCard({
           }`}
         >
           <SlidersHorizontal className="h-3 w-3 shrink-0" />
-          <span>素の値{hasAnyBaseInput ? ' (入力中)' : ''}</span>
+          <span>素の値上書き{hasAnyBaseInput ? ' (入力中)' : ''}</span>
           {showBaseInputs ? (
             <ChevronUp className="h-3 w-3 shrink-0" />
           ) : (
@@ -96,17 +115,90 @@ export function StatsSummaryCard({
       </div>
 
       <p className="mb-3 text-[11px] leading-relaxed text-[#94A3B8]">
-        {hasAnyBaseInput
-          ? '素の値（才能×1.5 / 半減×0.5）＋装備・重複除外後スキルを合算中。各項目クリックで内訳表示。'
-          : '装備・重複除外後スキルの合計補正です。実測値には「素の値」でキャラ素能力を入力できます。'}
+        {character.raceName}
+        {SEX_LABEL[character.sex] ? `（${SEX_LABEL[character.sex]}）` : ''} Lv{character.level}
+        {' / 現職:'}
+        {character.mainClassName}
+        {' / 前職:'}
+        {character.subClassName}
+        <br />
+        素の値は種族基本能力値・Lv・現職の職業係数から自動算出（Lv依存式 {character.lvFactor}
+        {character.growthMult !== 1 ? ` / 成長合成×${character.growthMult}` : ''}）。
+        実キャラと違う場合は「素の値上書き」で合わせられます。各項目クリックで内訳表示。
       </p>
+
+      {/* 基本能力値: 種族値 → Lv成長後 → 補正 → 有効値 */}
+      <div className="mb-3 rounded-lg border border-white/8 bg-[#10161E] px-2.5 py-2">
+        <table className="w-full text-[11px]">
+          <thead>
+            <tr className="text-left text-[#64748B]">
+              <th className="py-0.5 pr-2 font-medium">基本能力値</th>
+              {BASIC_ORDER.map((b) => (
+                <th key={b.key} className="py-0.5 text-right font-medium">
+                  {b.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="font-mono-num text-[#CBD5E1]">
+            <tr>
+              <td className="py-0.5 pr-2 font-sans text-[#94A3B8]">種族値</td>
+              {BASIC_ORDER.map((b) => (
+                <td key={b.key} className="py-0.5 text-right">
+                  {character.raceBase[b.key]}
+                </td>
+              ))}
+            </tr>
+            <tr>
+              <td className="py-0.5 pr-2 font-sans text-[#94A3B8]">Lv成長後（+10）</td>
+              {BASIC_ORDER.map((b) => (
+                <td key={b.key} className="py-0.5 text-right">
+                  {character.grownBase[b.key]}
+                </td>
+              ))}
+            </tr>
+            <tr>
+              <td className="py-0.5 pr-2 font-sans text-[#94A3B8]">補正（±10上限）</td>
+              {BASIC_ORDER.map((b) => (
+                <td
+                  key={b.key}
+                  className={`py-0.5 text-right ${
+                    character.correctionRaw[b.key] !== character.correction[b.key]
+                      ? 'text-[#FDE68A]'
+                      : ''
+                  }`}
+                  title={
+                    character.correctionRaw[b.key] !== character.correction[b.key]
+                      ? `上限適用前 ${character.correctionRaw[b.key] > 0 ? '+' : ''}${character.correctionRaw[b.key]}`
+                      : undefined
+                  }
+                >
+                  {character.correction[b.key] > 0 ? '+' : ''}
+                  {character.correction[b.key]}
+                </td>
+              ))}
+            </tr>
+            <tr className="border-t border-white/10 font-semibold text-[#F8FAFC]">
+              <td className="py-0.5 pr-2 font-sans">有効値</td>
+              {BASIC_ORDER.map((b) => (
+                <td key={b.key} className="py-0.5 text-right">
+                  {character.effectiveBase[b.key]}
+                  {computedStats[b.key].baseSource === 'manual' && (
+                    <span className="ml-0.5 font-sans text-[9px] font-medium text-sky-300">上書</span>
+                  )}
+                </td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
       {/* Collapsible Optional Naked Base Stats Input */}
       {showBaseInputs && (
         <div className="mb-4 rounded-lg border border-[#D99B26]/25 bg-[#10161E] p-3">
           <div className="mb-2 flex items-center justify-between">
             <p className="text-[11px] font-medium text-[#FDE68A]">
-              装備前の素のステータス（任意）
+              素の値の上書き（任意・空欄は自動値）
             </p>
             {hasAnyBaseInput && (
               <button
@@ -131,7 +223,7 @@ export function StatsSummaryCard({
                     min={0}
                     step={k === 'hitPct' || k === 'critPct' || k === 'hits' || k === 'mdef' ? 0.1 : 1}
                     value={val ?? ''}
-                    placeholder="0"
+                    placeholder={`自動 ${formatValue(computedStats[k].autoBase, '', false)}`}
                     onChange={(e) => handleBaseInput(k, e.target.value)}
                     className="font-mono-num w-full rounded border border-white/10 bg-[#0E1319] px-1.5 py-1 text-[11px] text-[#F1F5F9] placeholder:text-[#475569] focus:border-[#D99B26]/60 focus:outline-none"
                   />
@@ -140,7 +232,7 @@ export function StatsSummaryCard({
             })}
           </div>
           <p className="mt-2 text-[10px] leading-relaxed text-[#64748B]">
-            ※種族・職業・Lv別の成長係数は未収録のため、[才能]×1.5・[半減/無能]×0.5はこの入力値へ適用されます。
+            ※プレースホルダが自動算出値です。数値を入れるとその能力値だけ上書きとして使います（0・空欄は自動値）。戦闘能力値の上書きには[才能][無能]を再適用しません。基本能力値を上書きすると戦闘能力値の自動算出へ反映されます。
           </p>
         </div>
       )}
@@ -164,7 +256,9 @@ export function StatsSummaryCard({
                   entry.pctSkillAdd !== 0 ||
                   entry.totalMult !== 1;
                 const tagText =
-                  entry.hasTalent && entry.hasHalf
+                  entry.baseSource === 'manual'
+                    ? '上書き'
+                    : entry.hasTalent && entry.hasHalf
                     ? '相殺'
                     : entry.hasTalent
                       ? '才能'
@@ -197,9 +291,11 @@ export function StatsSummaryCard({
                           className={`ml-1 text-[9px] font-medium ${
                             tagText === '半減'
                               ? 'text-rose-300'
-                              : tagText === '才能'
-                                ? 'text-[#E5AA38]'
-                                : 'text-[#34D399]'
+                              : tagText === '上書き'
+                                ? 'text-sky-300'
+                                : tagText === '才能'
+                                  ? 'text-[#E5AA38]'
+                                  : 'text-[#34D399]'
                           }`}
                         >
                           {tagText}
@@ -217,11 +313,31 @@ export function StatsSummaryCard({
                               : 'text-[#F1F5F9]'
                       }`}
                     >
-                      {formatValue(entry.final, meta.unit, !hasAnyBaseInput)}
+                      {formatValue(entry.final, meta.unit, false)}
                     </span>
                   </button>
                 );
               })}
+              {group.title === '攻撃系' && (
+                <div
+                  className="col-span-2 flex items-center justify-between gap-1.5 rounded-md border border-white/5 bg-[#0E1319] px-2.5 py-1.5"
+                  title={
+                    additionalDamage.labels.length > 0
+                      ? additionalDamage.labels.join(' / ')
+                      : '追加ダメージの基本値スキルなし'
+                  }
+                >
+                  <span className="min-w-0 truncate text-[11px] text-[#94A3B8]">
+                    追加ダメージ
+                    <span className="font-mono-num ml-1 text-[9px] text-[#64748B]">
+                      (+{additionalDamage.base} × {additionalDamage.multiplier.toFixed(1)}倍)
+                    </span>
+                  </span>
+                  <span className="font-mono-num shrink-0 text-xs font-semibold text-[#FDE68A]">
+                    {additionalDamage.final.toLocaleString('ja-JP')}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         ))}
@@ -233,22 +349,45 @@ export function StatsSummaryCard({
           <div className="mb-2 flex items-baseline justify-between border-b border-white/10 pb-1.5">
             <span className="font-semibold text-[#F8FAFC]">{selectedMeta.label}の内訳</span>
             <span className="font-mono-num text-xs font-semibold text-[#E5AA38]">
-              {formatValue(selectedEntry.final, selectedMeta.unit, !hasAnyBaseInput)}
+              {formatValue(selectedEntry.final, selectedMeta.unit, false)}
             </span>
           </div>
           <dl className="space-y-1 text-[#CBD5E1]">
-            {(selectedEntry.baseInput !== 0 || selectedEntry.baseMult !== 1) && (
+            {selectedEntry.basicFormulaValue !== undefined && (
+              <div className="flex justify-between gap-2">
+                <dt className="text-[#94A3B8]">基本能力式 / 係数</dt>
+                <dd className="font-mono-num text-right">
+                  {selectedEntry.basicFormulaValue} × (1 + Lv依存
+                  {selectedKey === 'hits' ? character.hitsLvFactor : character.lvFactor} ×{' '}
+                  {selectedEntry.statCoefficient} × 職業{selectedEntry.classCoefficient}
+                  {selectedKey !== 'hits' && character.growthMult !== 1
+                    ? ` × 成長${character.growthMult}`
+                    : ''}
+                  )
+                </dd>
+              </div>
+            )}
+            <div className="flex justify-between">
+              <dt className="text-[#94A3B8]">素の値（自動算出）</dt>
+              <dd className="font-mono-num">
+                {formatValue(selectedEntry.autoBase, selectedMeta.unit, false)}
+                {selectedEntry.baseMult !== 1 && (
+                  <span className="ml-1 text-[10px] text-[#64748B]">
+                    才能/無能×{selectedEntry.baseMult}込
+                  </span>
+                )}
+              </dd>
+            </div>
+            {selectedEntry.baseSource === 'manual' && (
               <div className="flex justify-between">
-                <dt className="text-[#94A3B8]">
-                  素の値{selectedEntry.baseMult !== 1 ? ` (×${selectedEntry.baseMult})` : ''}
-                </dt>
-                <dd className="font-mono-num">
+                <dt className="text-sky-300">素の値（手入力上書き・採用）</dt>
+                <dd className="font-mono-num text-sky-200">
                   {formatValue(selectedEntry.baseAdjusted, selectedMeta.unit, false)}
                 </dd>
               </div>
             )}
             <div className="flex justify-between">
-              <dt className="text-[#94A3B8]">装備合計（称号・宝石込）</dt>
+              <dt className="text-[#94A3B8]">装備合計（通常称号・超レア・宝石込）</dt>
               <dd className="font-mono-num">
                 {formatValue(selectedEntry.equipRaw, selectedMeta.unit, true)}
               </dd>
@@ -313,6 +452,25 @@ export function StatsSummaryCard({
           {selectedEntry.capNote && (
             <p className="mt-2 text-[10px] text-[#94A3B8]">上限補正: {selectedEntry.capNote}</p>
           )}
+        </div>
+      )}
+
+      {character.jobSkillNotes.length > 0 && (
+        <div className="mt-3 border-t border-white/5 pt-2.5 text-[10px] leading-relaxed">
+          <p className="mb-1 font-medium text-[#94A3B8]">職業スキル（現職・Lv到達分）</p>
+          {character.jobSkillNotes.map((n, i) => (
+            <p key={i} className={n.applied ? 'text-[#CBD5E1]' : 'text-[#64748B]'}>
+              {n.applied ? '反映' : '未反映'}: {n.label} — {n.note}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {character.notes.length > 0 && (
+        <div className="mt-3 border-t border-white/5 pt-2.5 text-[10px] leading-relaxed text-[#64748B]">
+          {character.notes.map((n, i) => (
+            <p key={i}>※ {n}</p>
+          ))}
         </div>
       )}
 

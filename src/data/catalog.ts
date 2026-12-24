@@ -9,12 +9,32 @@ import type {
   SuperRareTitle,
   VerifiedStats,
 } from '../types';
+import {
+  CLASSES,
+  PERSONALITIES2,
+  PERSONALITY2_MAP,
+  RACES,
+  effectiveMainClassId,
+  isMasterPair,
+  normalizeClassId,
+} from './characters';
+
+export {
+  CLASSES,
+  PERSONALITIES2,
+  PERSONALITY2_MAP,
+  RACES,
+  effectiveMainClassId,
+  isMasterPair,
+  normalizeClassId,
+};
 import { WEAPON_ITEMS } from './itemsWeapons';
 import { ARMOR_ITEMS } from './itemsArmor';
 import { MAGIC_ITEMS } from './itemsMagic';
 import { GEM_CATALOG_ITEMS } from './itemsGems';
 import { OTHER_ITEMS } from './itemsOther';
 import { MATERIAL_ITEMS } from './itemsMaterials';
+import { SUPER_RARE_TITLES } from './superRares';
 
 export const ITEM_CATEGORIES: ItemCategory[] = [
   '刀',
@@ -70,263 +90,10 @@ export const NORMAL_TITLES: NormalTitle[] = [
 ];
 
 /**
- * 超レア称号（冒険者ギルド物語2 Wiki* 等で確認済みの名称・スキル）
+ * 超レア称号 全80種（図鑑番号順）は ./superRares.ts に分離した。
+ * 正本は Wiki「称号付きアイテム」の図鑑番号順一覧と効果表。
  */
-export const SUPER_RARE_TITLES: SuperRareTitle[] = [
-  {
-    id: 'sr_conquer_world',
-    name: '世界を征する',
-    skills: [
-      { label: '[成長1.6倍]王者', group: 'growth', value: 1.6 },
-      { label: '[+25%]魔法威力', group: 'magAmp', value: 25 },
-      { label: '[+20%]ブレス威力', group: 'breathAmp', value: 20 },
-      { label: '[3/4]クリティカル・ガード', group: 'guard' },
-    ],
-    artifactExchange: '七支刀 → 世界を征する伝説のトリフェーン',
-    note: '全超レア最上位クラス。基礎能力の成長倍率1.6倍（王者）。',
-  },
-  {
-    id: 'sr_heaven_given',
-    name: '天に与えられし',
-    skills: [
-      { label: '[成長1.3倍]超人', group: 'growth', value: 1.3 },
-      { label: '[1.5倍]神魔に特効', group: 'slayer' },
-      { label: '[抵抗]火・冷（各種抵抗）', group: 'resist' },
-    ],
-    artifactExchange: 'ブレイブハート',
-    note: '成長1.3倍（超人）と神魔1.5倍特効を両立。',
-  },
-  {
-    id: 'sr_unreadable',
-    name: '理解できない',
-    skills: [{ label: '[+30%]攻撃威力', group: 'atkAmp', value: 30 }],
-    artifactExchange: '鬼丸国綱 → 理解出来ない魔性のアイオライト',
-    note: 'アイテム中唯一の[+30%]攻撃威力を持つ物理アタッカー向け超レア。',
-  },
-  {
-    id: 'sr_deceive_master',
-    name: '主を欺く',
-    skills: [
-      { label: '[+40%]魔法威力', group: 'magAmp', value: 40 },
-      { label: '[戦術]核撃増幅Lv1', group: 'other' },
-      { label: '[3/5]ブレスに強い', group: 'guard' },
-      { label: '[抵抗]ニュークリア', group: 'resist' },
-    ],
-    note: '魔法威力+40%に加え、核撃増幅Lv1とブレス・核耐性を持つ最上位魔導超レア。',
-  },
-  {
-    id: 'sr_impossible',
-    name: 'ありえない',
-    skills: [
-      { label: '[+40%]魔法威力', group: 'magAmp', value: 40 },
-      { label: '[+40%]アイテム獲得+', group: 'lootAdd', value: 40 },
-    ],
-    note: '魔法威力+40%とトレハン加算+40%を同時に確保できる。',
-  },
-  {
-    id: 'sr_fists',
-    name: '拳で語る',
-    skills: [
-      { label: '[+60%]格闘+60(%)', group: 'other' },
-      { label: '[+50%]格闘+50(%)', group: 'other' },
-    ],
-    artifactExchange: '方天画戟 → 拳で語る魔性のルチル',
-    note: '格闘アタッカー向け。神器交換で序盤から確定入手可能。',
-  },
-  {
-    id: 'sr_guide_world',
-    name: '世を導く',
-    skills: [
-      { label: '[成長1.2倍]才能と努力', group: 'growth', value: 1.2 },
-      { label: '[+20%]攻撃威力', group: 'atkAmp', value: 20 },
-      { label: '[+20%]必殺威力', group: 'critAmp', value: 20 },
-      { label: '[3/5]攻撃に強い', group: 'guard' },
-      { label: '[抵抗]ニュークリア', group: 'resist' },
-    ],
-    note: '攻撃威力・必殺威力・成長倍率・物理耐久を高い密度で備える。',
-  },
-  {
-    id: 'sr_unknown',
-    name: '知られざる',
-    skills: [
-      { label: '[+30%]必殺威力', group: 'critAmp', value: 30 },
-      { label: '[3/5]魔法に強い', group: 'guard' },
-      { label: '[成長1.2倍]才能と努力', group: 'growth', value: 1.2 },
-    ],
-    note: '必殺威力+30%は一部魔造を除きこの超レア限定級。',
-  },
-  {
-    id: 'sr_guide_master',
-    name: '主を導く',
-    skills: [
-      { label: '[成長1.2倍]才能と努力', group: 'growth', value: 1.2 },
-      { label: '[+20%]攻撃威力', group: 'atkAmp', value: 20 },
-      { label: '[抵抗]雷', group: 'resist' },
-    ],
-    note: '成長1.2倍と攻撃威力+20%を補う物理向け超レア。',
-  },
-  {
-    id: 'sr_flying',
-    name: '空を飛ぶ',
-    skills: [
-      { label: '[+18]追加ダメージ', group: 'other' },
-      { label: '[1.09倍]追加ダメージ', group: 'other' },
-      { label: '[+8]攻撃回数アップ', group: 'other' },
-      { label: '[3/4]クリティカル・ガード', group: 'guard' },
-    ],
-    note: '追加ダメージ+18や攻撃回数+8など手数・追加ダメ特化。',
-  },
-  {
-    id: 'sr_blunt',
-    name: '鈍器になる',
-    skills: [
-      { label: '[戦術]近距離攻撃適正', group: 'other' },
-      { label: '[武器]近距離攻撃', group: 'other' },
-      { label: '[+20%]攻撃威力', group: 'atkAmp', value: 20 },
-    ],
-    note: '近距離攻撃適正と攻撃威力+20%を付与。遠距離武器への付与に注意。',
-  },
-  {
-    id: 'sr_joy',
-    name: '歓喜を呼ぶ',
-    skills: [
-      { label: '[10%]攻撃力→HP', group: 'convert' },
-      { label: '[10%]防御力→HP', group: 'convert' },
-      { label: '[10%]魔法攻撃力→HP', group: 'convert' },
-      { label: '[10%]魔法回復量→HP', group: 'convert' },
-      { label: '[+90%]獲得経験値+', group: 'expAdd', value: 90 },
-    ],
-    note: '4種ステータス→HP各10%変換と獲得経験値+90%。',
-  },
-  {
-    id: 'sr_from_void',
-    name: '虚空から現れし',
-    skills: [
-      { label: '[+150]防御力アップ', group: 'other' },
-      { label: '[+150]魔法防御力アップ', group: 'other' },
-      { label: '[抵抗]サンダーボルト', group: 'resist' },
-      { label: '[抵抗]ニュークリア', group: 'resist' },
-      { label: '[20%]魔法攻撃力→HP', group: 'convert' },
-      { label: '[+90%]獲得経験値+', group: 'expAdd', value: 90 },
-    ],
-    artifactExchange: '奇妙な椅子 → 虚空から現れし魔性のハイアシンス',
-    note: '超レア図鑑23番。魔法攻撃力→HP変換20%と抵抗2種。',
-  },
-  {
-    id: 'sr_blessed',
-    name: '幸福なる',
-    skills: [
-      { label: '[3/5]攻撃に強い', group: 'guard' },
-      { label: '[3/5]魔法に強い', group: 'guard' },
-      { label: '[15%]全体回復', group: 'other' },
-    ],
-    note: '攻魔3/5軽減と全体回復15%による高い安定感。',
-  },
-  {
-    id: 'sr_chosen',
-    name: '選ばれし',
-    skills: [
-      { label: '[70%]必殺率', group: 'other' },
-      { label: '[+20%]必殺威力', group: 'critAmp', value: 20 },
-      { label: '[1.5倍]人間に特効', group: 'slayer' },
-      { label: '[-13%]物理ダメージ軽減', group: 'physCut', value: 13 },
-    ],
-    note: '必殺・人間特効に加え[-13%]物理ダメージ軽減を併せ持つ。',
-  },
-  {
-    id: 'sr_other_dim',
-    name: '異次元にある',
-    skills: [
-      { label: '[1.5倍]不死に特効', group: 'slayer' },
-      { label: '[1.4倍]雷', group: 'other' },
-      { label: '[1/10]反撃', group: 'other' },
-    ],
-    note: '不死1.5倍特効・雷1.4倍・反撃補正。',
-  },
-  {
-    id: 'sr_bring_luck',
-    name: '幸運を呼ぶ',
-    skills: [
-      { label: '[+40%]アイテム獲得+', group: 'lootAdd', value: 40 },
-      { label: '[+50%]称号付与+', group: 'titleAdd', value: 50 },
-      { label: '[3/4]クリティカル・ガード', group: 'guard' },
-    ],
-    note: 'トレハン加算・称号付与+の主力超レア。',
-  },
-  {
-    id: 'sr_brag',
-    name: '自慢したい',
-    skills: [
-      { label: '[+90%]獲得経験値+', group: 'expAdd', value: 90 },
-      { label: '[+40%]アイテム獲得+', group: 'lootAdd', value: 40 },
-    ],
-    note: '獲得系スキルが集約された育成・トレハン向け超レア。',
-  },
-  {
-    id: 'sr_transcend',
-    name: '摂理を超える',
-    skills: [
-      { label: '[+40%]アイテム獲得+', group: 'lootAdd', value: 40 },
-      { label: '[+50%]称号付与+', group: 'titleAdd', value: 50 },
-      { label: '[+20%]攻撃威力', group: 'atkAmp', value: 20 },
-      { label: '[+25%]魔法威力', group: 'magAmp', value: 25 },
-    ],
-    note: 'トレハン系と攻・魔威力を同時に備える汎用超レア。',
-  },
-  {
-    id: 'sr_spacetime',
-    name: '時空を超える',
-    skills: [
-      { label: '[+90%]獲得経験値+', group: 'expAdd', value: 90 },
-      { label: '[+150]命中精度アップ', group: 'other' },
-      { label: '[+150]防御力アップ', group: 'other' },
-      { label: '[+10%]必殺威力', group: 'critAmp', value: 10 },
-      { label: '[+10%]ブレス威力', group: 'breathAmp', value: 10 },
-      { label: '[3/4]クリティカル・ガード', group: 'guard' },
-      { label: '[20%]魔法回復量→魔法防御力', group: 'convert' },
-    ],
-    artifactExchange: '八咫鏡 → 時空を超える魔性のパイロープ',
-    note: '回復役や耐久兼アタッカーのステータス底上げに有用。',
-  },
-  {
-    id: 'sr_see_all',
-    name: '全てが見える',
-    skills: [
-      { label: '[20%]回復→命中', group: 'convert' },
-      { label: '[抵抗]魔矢', group: 'resist' },
-    ],
-    artifactExchange: '獅子王刀 → 全てが見える魔性のヴィリュアイト',
-    note: '回復→命中変換と魔矢抵抗を持つ。',
-  },
-  {
-    id: 'sr_descended',
-    name: '舞い降りた',
-    skills: [
-      { label: '[成長1.1倍]', group: 'growth', value: 1.1 },
-      { label: '[戦術]冷撃増幅Lv1', group: 'other' },
-      { label: '[3/4]クリティカル・ガード', group: 'guard' },
-    ],
-    note: '成長1.1倍・冷撃増幅Lv1・対必殺3/4。',
-  },
-  {
-    id: 'sr_rebel',
-    name: '逆らい続ける',
-    skills: [
-      { label: '[+10%]攻防戦術', group: 'other' },
-      { label: '[+20%]攻撃威力', group: 'atkAmp', value: 20 },
-    ],
-    note: '物理向け攻防戦術+10%・攻撃威力+20%。',
-  },
-  {
-    id: 'sr_ahead',
-    name: '先を行く',
-    skills: [
-      { label: '[+20%]攻防戦術', group: 'other' },
-      { label: '[+20%]攻撃威力', group: 'atkAmp', value: 20 },
-    ],
-    note: '攻防戦術+20%・攻撃威力+20%。',
-  },
-];
+export { SUPER_RARE_TITLES };
 
 /**
  * 装備品一覧（冒険者ギルド物語2 Wiki*「アイテム一覧」2024-04-14更新版で2026-12-25に全件照合）
@@ -339,33 +106,6 @@ export const EQUIPMENT_ITEMS: EquipmentItem[] = [
   ...GEM_CATALOG_ITEMS,
   ...OTHER_ITEMS,
   ...MATERIAL_ITEMS,
-];
-
-export const RACES: RaceDef[] = [
-  { id: 'human', name: '人間', maxLv: 200, maxLvVerified: true, slotBonus: 0, skills: [{ label: '[1.50]取得GP', group: 'gpMult', value: 1.5 }], note: '最大Lv200。基本枠が最大23（才能ありで28）まで伸びる。' },
-  { id: 'pygmy', name: 'ピグミーチャム', maxLv: 135, maxLvVerified: true, slotBonus: 1, skills: [{ label: '[+1]アイテム装備可能数', group: 'other' }, { label: '[+20%]アイテム獲得+', group: 'lootAdd', value: 20 }], note: '最大Lv135。固有[+1]アイテム装備可能数。' },
-  { id: 'dwarf', name: 'ドワーフ', maxLv: 140, maxLvVerified: true, slotBonus: 1, skills: [{ label: '[+1]アイテム装備可能数', group: 'other' }], note: '最大Lv140。固有[+1]アイテム装備可能数。物理攻撃・物理耐久に優れる壁役。' },
-  { id: 'gnome', name: 'ノーム', maxLv: 140, maxLvVerified: true, slotBonus: 0, skills: [], note: '最大Lv140。魔法・回復能力に優れる。' },
-  { id: 'elf', name: 'エルフ', maxLv: 150, maxLvVerified: true, slotBonus: 0, skills: [], note: '最大Lv150。精神・知恵・運に優れる。' },
-  { id: 'darkelf', name: 'ダークエルフ', maxLv: 150, maxLvVerified: true, slotBonus: 0, skills: [{ label: '[+25%]攻撃威力', group: 'atkAmp', value: 25 }], note: '最大Lv150。攻撃威力+25%と手数に優れる。' },
-  { id: 'dragonnewt', name: 'ドラゴニュート', maxLv: 135, maxLvVerified: true, slotBonus: 0, skills: [], note: '最大Lv135。ブレス攻撃・ブレス反撃を持つ。' },
-  { id: 'cyborg', name: 'サイボーグ', maxLv: 130, maxLvVerified: true, slotBonus: 0, skills: [], note: '最大Lv130。専用装備「常在戦場」を装備可能。' },
-];
-
-export const CLASSES: ClassDef[] = [
-  { id: 'none', name: 'なし（未設定）', slotBonus: 0, skills: [], note: '前職なし等の場合' },
-  { id: 'warrior', name: '戦士', slotBonus: 1, hasSlotTalent: true, skills: [{ label: '[才能]アイテム装備可能数', group: 'other' }, { label: '[+1]アイテム装備可能数', group: 'other' }, { label: '[+15%]攻撃威力', group: 'atkAmp', value: 15 }], note: '[才能]アイテム装備可能数＋[+1]枠を持つ物理壁。' },
-  { id: 'swordsman', name: '剣士', slotBonus: 0, skills: [], note: '連続攻撃・激闘。' },
-  { id: 'hunter', name: '狩人', slotBonus: 2, skills: [{ label: '[+2]アイテム装備可能数', group: 'other' }], note: '遠距離・見破り。装備枠+2。' },
-  { id: 'thief', name: '盗賊', slotBonus: 0, skills: [{ label: '[1.20]幸運（レア率・盗賊）', group: 'other' }], note: '罠解除・レア率倍率（マスター時1.3倍）。装備の「[1.20]アイテム獲得倍増」とは別枠で乗算される。' },
-  { id: 'priest', name: '僧侶', slotBonus: 0, skills: [], note: '回復魔法のスペシャリスト。' },
-  { id: 'mage', name: '魔法使い', slotBonus: 0, skills: [], note: '攻撃魔法の主力。' },
-  { id: 'monk', name: '修道者', slotBonus: 2, skills: [{ label: '[+2]アイテム装備可能数', group: 'other' }, { label: '[+25%]アイテム獲得+', group: 'lootAdd', value: 25 }], note: '反撃無効・装備枠+2・アイテム獲得+25%。' },
-  { id: 'sage', name: '賢者', slotBonus: 3, skills: [{ label: '[+3]アイテム装備可能数', group: 'other' }], note: '全魔法と装備枠+3。' },
-  { id: 'samurai', name: '侍', slotBonus: 0, skills: [], note: 'ツバメ返し・刀高火力アタッカー。' },
-  { id: 'kensei', name: '剣聖', slotBonus: 0, skills: [], note: '必殺率・武器倍率を極限まで伸ばす。' },
-  { id: 'ninja', name: '忍者', slotBonus: 2, skills: [{ label: '[+2]アイテム装備可能数', group: 'other' }], note: '高回避・必殺上限90%・装備枠+2。' },
-  { id: 'lord', name: '君主', slotBonus: 2, skills: [{ label: '[+2]アイテム装備可能数', group: 'other' }], note: 'パーティ庇護・装備枠+2。' },
 ];
 
 export const PERSONALITIES: PersonalityDef[] = [

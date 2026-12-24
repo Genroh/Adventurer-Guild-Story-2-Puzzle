@@ -1,6 +1,26 @@
 @import "tailwindcss";
 
 @theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+
+  /* Guild palette carried over from the source app. */
   --font-display: "Shippori Mincho", "Hiragino Mincho ProN", serif;
   --font-sans: "Zen Kaku Gothic New", "Hiragino Kaku Gothic ProN", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
@@ -15,6 +35,19 @@
   --color-guild-gold-soft: rgba(217, 155, 38, 0.14);
   --color-guild-ink: #E6EBF1;
   --color-guild-muted: #94A3B8;
+}
+
+:root {
+  /* Fixed dark-navy + gold design in both modes. Fonts load from index.html. */
+  color-scheme: dark;
+  --bg: #0E1319;
+  --surface: #151C25;
+  --text: #E6EBF1;
+  --dim: #94A3B8;
+  --border: rgba(226, 232, 240, 0.11);
+  --accent: #D99B26;
+  --on-accent: #0E1319;
+  --radius: 12px;
 }
 
 @layer base {
@@ -34,6 +67,11 @@
   select,
   input {
     outline-color: #D99B26;
+  }
+
+  /* Phone tap targets: at least 32px tall. */
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
   }
 }
 

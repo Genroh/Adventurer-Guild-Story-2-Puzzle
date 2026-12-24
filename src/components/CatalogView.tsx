@@ -275,7 +275,10 @@ export function CatalogView() {
               const isOverridden = overrideIds.has(item.id);
               const isCustom = customIds.has(item.id);
               return (
-                <tr key={item.id} className="transition-colors hover:bg-[#1B2430]">
+                <tr
+                  key={item.id}
+                  className="transition-colors [content-visibility:auto] hover:bg-[#1B2430]"
+                >
                   <td className="whitespace-nowrap px-4 py-3 font-medium text-[#F8FAFC]">
                     <span>{item.name}</span>
                     {isCustom && (
@@ -291,16 +294,16 @@ export function CatalogView() {
                   <td className="whitespace-nowrap px-3 py-3 text-xs text-[#94A3B8]">
                     {item.category}
                   </td>
-                  <td className="whitespace-nowrap px-3 py-3 text-xs text-[#CBD5E1]">
+                  <td className="max-w-[340px] px-3 py-3 text-xs leading-relaxed text-[#CBD5E1]">
                     {item.sourceNote}
                   </td>
-                  <td className="font-mono-num px-3 py-3 text-xs text-[#CBD5E1]">
+                  <td className="font-mono-num max-w-[220px] px-3 py-3 text-xs leading-relaxed text-[#CBD5E1]">
                     {formatVerifiedStats(item.stats)}
                     {item.partialStats && !item.isEstimated && Object.keys(item.stats).length > 0 && (
                       <span className="ml-1 font-sans text-[11px] text-[#64748B]">(抜粋)</span>
                     )}
                   </td>
-                  <td className="font-mono-num px-3 py-3 text-xs text-[#E5AA38]">
+                  <td className="font-mono-num max-w-[300px] px-3 py-3 text-xs leading-relaxed text-[#E5AA38]">
                     {item.skills.length > 0
                       ? item.skills.map((s) => s.label).join(' / ')
                       : '—'}

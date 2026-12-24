@@ -27,6 +27,7 @@ export type SkillGroup =
   | 'titleAdd'
   | 'expAdd'
   | 'expMult'
+  | 'gpAdd'
   | 'gpMult'
   | 'growth'
   | 'guard'
@@ -95,12 +96,33 @@ export interface NormalTitle {
 }
 
 export interface SuperRareTitle {
+  /** Wiki 図鑑番号（1〜80） */
+  no: number;
   id: string;
   name: string;
   skills: SkillEntry[];
   artifactExchange?: string;
   note: string;
 }
+
+/** 基本能力値6種のキー */
+export type BasicStatKey = 'str' | 'wis' | 'spr' | 'vit' | 'agi' | 'luk';
+
+/** 戦闘能力値11種のキー */
+export type CombatStatKey =
+  | 'atk'
+  | 'hitPct'
+  | 'critPct'
+  | 'hits'
+  | 'def'
+  | 'eva'
+  | 'mag'
+  | 'heal'
+  | 'mdef'
+  | 'hp'
+  | 'trap';
+
+export type CharacterSex = 'male' | 'female' | 'unknown';
 
 export interface RaceDef {
   id: string;
@@ -111,17 +133,38 @@ export interface RaceDef {
   maxLvVerified?: boolean;
   /** Innate item slot bonus (e.g. ピグミーチャム +1) */
   slotBonus: number;
+  /** 種族の基本能力値（性別で異なる種族のみ複数。Wiki「種族データ」） */
+  baseStats: Partial<Record<CharacterSex, Record<BasicStatKey, number>>>;
+  /** 性別選択肢（基本能力値が男女で違う種族のみ2件） */
+  sexes: CharacterSex[];
   skills: SkillEntry[];
   note: string;
+}
+
+export interface ClassJobSkill {
+  level: 15 | 30 | 70;
+  name: string;
+  /** 通常職での効果説明（Wiki「職業データ」要約） */
+  note: string;
+  /** マスター職での効果説明 */
+  masterNote: string;
 }
 
 export interface ClassDef {
   id: string;
   name: string;
+  /** 職業系統ID（通常職とマスター職で共通。'none' は未設定） */
+  lineId: string;
+  /** マスター職（同職転職）かどうか */
+  isMaster?: boolean;
   /** Fixed item slot bonus (e.g. 賢者 +3, 狩人/修道者/忍者/君主 +2, 剣士 +1) */
   slotBonus: number;
   /** True for 戦士 ([才能]アイテム装備可能数) */
   hasSlotTalent?: boolean;
+  /** 現職時の職業係数（Wiki「ステータスについて」分布表）。前職では適用しない */
+  coefficients: Partial<Record<CombatStatKey, number>>;
+  /** 職業スキルLv15/30/70（現職のみ・Lv到達で発動） */
+  jobSkills: ClassJobSkill[];
   skills: SkillEntry[];
   note: string;
 }
@@ -133,6 +176,13 @@ export interface PersonalityDef {
   slotBonus: number;
   skills: SkillEntry[];
   note: string;
+}
+
+/** 個性その2（基本能力値+2/+2。Wiki「基本能力値一覧」） */
+export interface Personality2Def {
+  id: string;
+  name: string;
+  bonus: Partial<Record<BasicStatKey, number>>;
 }
 
 export interface EquippedEntry {
@@ -194,12 +244,24 @@ export interface StatModifierTag {
 
 export interface StatBreakdownEntry {
   key: keyof VerifiedStats;
-  /** User-entered naked character base stat (default 0) */
+  /** 種族・Lv・現職から自動算出した素の値（基本能力値は有効値） */
+  autoBase: number;
+  /** 手入力による上書き値（未入力なら undefined） */
+  manualBase?: number;
+  /** 実際に使った素の値（上書きがあれば上書き、なければ自動値） */
   baseInput: number;
-  /** Multiplier applied to baseInput from [才能] (1.5) / [無能][半減] (0.5); cancels to 1.0 if both */
+  /** 'auto' = 自動算出 / 'manual' = 手入力上書き */
+  baseSource: 'auto' | 'manual';
+  /** [才能]×1.5 / [無能]×0.5（攻撃回数は5/4・2/3、両方は相殺/5/6）。自動値に織り込み済み */
   baseMult: number;
-  /** baseInput * baseMult */
+  /** 素の値（才能・無能適用後） */
   baseAdjusted: number;
+  /** 基本能力式の値（戦闘能力値のみ。例: 攻撃力なら有効な力） */
+  basicFormulaValue?: number;
+  /** 能力値係数（戦闘能力値のみ） */
+  statCoefficient?: number;
+  /** 現職の職業係数（戦闘能力値のみ） */
+  classCoefficient?: number;
   /** Raw sum of equipped items (+ normal title + gem mod) before category/item multipliers */
   equipRaw: number;
   /** Total equipped contribution after [X倍]◯◯装備 and [X倍]アイテム◯◯ multipliers */
@@ -212,7 +274,7 @@ export interface StatBreakdownEntry {
   convertBonus: number;
   /** Additive percent bonus from deduplicated skills (e.g. [+10%]最大HP上昇(%)) */
   pctSkillAdd: number;
-  /** Multiplicative factor from deduplicated skills (e.g. [2.0倍]魔法攻撃力) */
+  /** Multiplicative factor from deduplicated skills (e.g. [2.0倍]魔法攻撃力、[半減]◯◯) */
   totalMult: number;
   /** Final calculated value */
   final: number;
@@ -223,9 +285,55 @@ export interface StatBreakdownEntry {
   capNote?: string;
 }
 
+/** 種族・Lv・現職から決まるキャラクター基礎情報（内訳表示用） */
+export interface CharacterBaseInfo {
+  raceName: string;
+  sex: CharacterSex;
+  mainClassName: string;
+  subClassName: string;
+  level: number;
+  /** 種族の基本能力値 */
+  raceBase: Record<BasicStatKey, number>;
+  /** Lv成長後の基本能力値（種族値+10上限到達前提） */
+  grownBase: Record<BasicStatKey, number>;
+  /** 個性その2・装備・宝石による補正（±10上限適用後） */
+  correction: Record<BasicStatKey, number>;
+  /** 補正の上限適用前合計 */
+  correctionRaw: Record<BasicStatKey, number>;
+  /** 有効な基本能力値（成長後+補正、手入力上書きがあれば上書き） */
+  effectiveBase: Record<BasicStatKey, number>;
+  /** Lv依存式の値（魔造生物Lv99完成体の1.2倍を含む） */
+  lvFactor: number;
+  /** 攻撃回数専用のLv依存式の値 */
+  hitsLvFactor: number;
+  /** [成長◯倍]の合成倍率（重複除外後の乗算） */
+  growthMult: number;
+  growthLabels: string[];
+  /** 現職の職業係数 */
+  classCoefficients: Partial<Record<CombatStatKey, number>>;
+  /** 発動中の職業スキル（現職・Lv到達分）と反映状況 */
+  jobSkillNotes: { label: string; applied: boolean; note: string }[];
+  notes: string[];
+}
+
+export interface AdditionalDamageInfo {
+  /** [+X]追加ダメージの合計（基本値） */
+  base: number;
+  /** (Lv+40) × 力（シフトチェンジ時は敏捷）依存式 × 威力補正 */
+  multiplier: number;
+  /** ゲーム内表示値（基本値 × 倍率、小数以下切り捨て） */
+  final: number;
+  /** 倍率に使った基本能力値 */
+  sourceStat: 'str' | 'agi';
+  sourceValue: number;
+  labels: string[];
+}
+
 export interface PuzzleAnalysis {
   stats: Required<VerifiedStats>;
   computedStats: Record<keyof VerifiedStats, StatBreakdownEntry>;
+  additionalDamage: AdditionalDamageInfo;
+  character: CharacterBaseInfo;
   unappliedStatNotes: string[];
   physCutPct: number;
   atkAmpPct: number;
@@ -237,8 +345,10 @@ export interface PuzzleAnalysis {
   titleAddPct: number;
   expAddPct: number;
   expMultFactor: number;
+  gpAddPct: number;
   gpMultFactor: number;
   growthValues: number[];
+  growthMult: number;
   armorCutTiers: number[];
   activeSkills: SkillOccurrence[];
   duplicateSkills: SkillOccurrence[];
@@ -258,9 +368,13 @@ export interface SavedBuild {
   id: string;
   name: string;
   raceId: string;
+  /** 性別（旧データには無い。男女で基本能力値が違う種族のみ意味を持つ） */
+  sex?: CharacterSex;
   mainClassId: string;
   subClassId: string;
   personalityId: string;
+  /** 個性その2（旧データには無い） */
+  personality2Id?: string;
   level: number;
   slotOffset: number;
   baseStats?: VerifiedStats;
@@ -273,9 +387,11 @@ export interface LoadoutTemplate {
   name: string;
   summary: string;
   raceId: string;
+  sex?: CharacterSex;
   mainClassId: string;
   subClassId: string;
   personalityId: string;
+  personality2Id?: string;
   level: number;
   slotOffset: number;
   equipped: Omit<EquippedEntry, 'instanceId'>[];

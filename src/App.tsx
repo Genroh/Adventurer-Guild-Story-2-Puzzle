@@ -1,29 +1,61 @@
-import { useEffect, useState } from 'react';
+// 冒険者ギルド物語2 装備パズル
+//
+// Standalone Vite app. Drafts, saved builds and item edits persist in
+// localStorage (same keys as the original app), so existing browser data
+// keeps loading.
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BuilderView } from './components/BuilderView';
 import { CatalogView } from './components/CatalogView';
-import { Header } from './components/Header';
+import { Header, type SaveStatus } from './components/Header';
 import { TitlesView } from './components/TitlesView';
 import { LOADOUT_TEMPLATES } from './data/catalog';
-import type { AppView, EquippedEntry, SavedBuild, VerifiedStats } from './types';
+import type {
+  AppView,
+  CharacterSex,
+  EquippedEntry,
+  ItemRegistryData,
+  LoadoutTemplate,
+  SavedBuild,
+  VerifiedStats,
+} from './types';
 import { ItemRegistryProvider } from './utils/itemRegistry';
 import {
   loadActiveDraft,
+  loadItemRegistry,
   loadSavedBuilds,
   saveActiveDraft,
-  saveBuildList,
+  saveItemRegistry,
+  saveSavedBuilds,
 } from './utils/storage';
 
 let initUid = 1;
 const makeInitEntries = (list: Omit<EquippedEntry, 'instanceId'>[]): EquippedEntry[] =>
   list.map((e) => ({ ...e, instanceId: `init_${++initUid}` }));
 
-const DEFAULT_TEMPLATE = LOADOUT_TEMPLATES[0];
+const DEFAULT_TEMPLATE: LoadoutTemplate = LOADOUT_TEMPLATES[0] ?? {
+  id: 'fallback',
+  name: '',
+  summary: '',
+  raceId: 'human',
+  mainClassId: 'warrior',
+  subClassId: 'none',
+  personalityId: 'none',
+  level: 200,
+  slotOffset: 0,
+  equipped: [],
+};
 
 export default function App() {
   const [view, setView] = useState<AppView>('builder');
   const [savedBuilds, setSavedBuilds] = useState<SavedBuild[]>(() => loadSavedBuilds());
+  const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
 
-  const initialDraft = loadActiveDraft();
+  // Read the stored draft / registry once on mount; later edits never get
+  // reset by a reload of the same values.
+  const initialDraft = useMemo(() => loadActiveDraft(), []);
+  const initialRegistry = useMemo(() => loadItemRegistry(), []);
+
   const [raceId, setRaceId] = useState(initialDraft?.raceId ?? DEFAULT_TEMPLATE.raceId);
   const [mainClassId, setMainClassId] = useState(
     initialDraft?.mainClassId ?? DEFAULT_TEMPLATE.mainClassId
@@ -34,6 +66,10 @@ export default function App() {
   const [personalityId, setPersonalityId] = useState(
     initialDraft?.personalityId ?? DEFAULT_TEMPLATE.personalityId
   );
+  const [sex, setSex] = useState<CharacterSex>(initialDraft?.sex ?? DEFAULT_TEMPLATE.sex ?? 'male');
+  const [personality2Id, setPersonality2Id] = useState(
+    initialDraft?.personality2Id ?? DEFAULT_TEMPLATE.personality2Id ?? 'none'
+  );
   const [level, setLevel] = useState(initialDraft?.level ?? DEFAULT_TEMPLATE.level);
   const [slotOffset, setSlotOffset] = useState(
     initialDraft?.slotOffset ?? DEFAULT_TEMPLATE.slotOffset
@@ -43,9 +79,12 @@ export default function App() {
     initialDraft?.equipped ?? makeInitEntries(DEFAULT_TEMPLATE.equipped)
   );
 
+  // --- localStorage persistence ---
   useEffect(() => {
-    saveActiveDraft({
+    const ok = saveActiveDraft({
       raceId,
+      sex,
+      personality2Id,
       mainClassId,
       subClassId,
       personalityId,
@@ -54,10 +93,17 @@ export default function App() {
       baseStats,
       equipped,
     });
-  }, [raceId, mainClassId, subClassId, personalityId, level, slotOffset, baseStats, equipped]);
+    setSaveStatus(ok ? 'saved' : 'error');
+  }, [raceId, sex, personality2Id, mainClassId, subClassId, personalityId, level, slotOffset, baseStats, equipped]);
+
+  const handleRegistryChange = useCallback((registry: ItemRegistryData) => {
+    setSaveStatus(saveItemRegistry(registry) ? 'saved' : 'error');
+  }, []);
 
   function handleUpdateDraft(patch: {
     raceId?: string;
+    sex?: CharacterSex;
+    personality2Id?: string;
     mainClassId?: string;
     subClassId?: string;
     personalityId?: string;
@@ -67,6 +113,8 @@ export default function App() {
     equipped?: EquippedEntry[];
   }) {
     if (patch.raceId !== undefined) setRaceId(patch.raceId);
+    if (patch.sex !== undefined) setSex(patch.sex);
+    if (patch.personality2Id !== undefined) setPersonality2Id(patch.personality2Id);
     if (patch.mainClassId !== undefined) setMainClassId(patch.mainClassId);
     if (patch.subClassId !== undefined) setSubClassId(patch.subClassId);
     if (patch.personalityId !== undefined) setPersonalityId(patch.personalityId);
@@ -78,6 +126,8 @@ export default function App() {
 
   function handleResetDraft() {
     setRaceId('human');
+    setSex('male');
+    setPersonality2Id('none');
     setMainClassId('warrior');
     setSubClassId('none');
     setPersonalityId('none');
@@ -90,21 +140,27 @@ export default function App() {
 
   function handleSaveBuilds(builds: SavedBuild[]) {
     setSavedBuilds(builds);
-    saveBuildList(builds);
+    setSaveStatus(saveSavedBuilds(builds) ? 'saved' : 'error');
   }
 
   return (
-    <ItemRegistryProvider>
+    <ItemRegistryProvider
+      initialRegistry={initialRegistry}
+      onRegistryChange={handleRegistryChange}
+    >
       <div className="min-h-screen bg-[#0E1319] text-[#E6EBF1]">
         <Header
           currentView={view}
           onNavigate={setView}
           onResetDraft={handleResetDraft}
+          saveStatus={saveStatus}
         />
 
         {view === 'builder' && (
           <BuilderView
             raceId={raceId}
+            sex={sex}
+            personality2Id={personality2Id}
             mainClassId={mainClassId}
             subClassId={subClassId}
             personalityId={personalityId}
@@ -122,8 +178,8 @@ export default function App() {
 
         {view === 'catalog' && <CatalogView />}
 
-        <footer className="mt-16 border-t border-white/10 py-6 text-center text-xs text-[#64748B]">
-          冒険者ギルド物語2 装備パズル — 編成・装備編集データはブラウザに自動保存されます。暫定値・未収録装備は各画面の「編集」「追加」から修正できます。
+        <footer className="mt-16 border-t border-white/10 px-4 py-6 text-center text-xs text-[#64748B]">
+          冒険者ギルド物語2 装備パズル — 編成・保存ビルド・装備編集データはこのブラウザのlocalStorageに自動保存されます。暫定値・未収録装備は各画面の「編集」「追加」から修正できます。
         </footer>
       </div>
     </ItemRegistryProvider>

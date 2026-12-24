@@ -2,14 +2,16 @@ import { AlertTriangle, Search, Sparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { NORMAL_TITLE_MAP, VERIFIED_STAT_LABELS } from '../data/catalog';
-import type { EquipmentItem, GemGrade, VerifiedStats } from '../types';
-import { computeGemModContribution } from '../utils/calculator';
+import type { EquipmentItem, GemGrade, ItemCategory, VerifiedStats } from '../types';
+import { BASE_STAT_KEYS, computeGemModContribution } from '../utils/calculator';
 import { useItemRegistry } from '../utils/itemRegistry';
 
 interface GemPickerModalProps {
   isOpen: boolean;
   targetName: string;
   normalTitleId: string;
+  superRareId?: string | null;
+  targetCategory?: ItemCategory;
   currentGemId: string | null;
   onSelect: (gemId: string | null) => void;
   onClose: () => void;
@@ -68,7 +70,8 @@ function formatStatsLine(stats: VerifiedStats): string {
     const v = stats[k];
     if (v === undefined || v === 0) return null;
     const meta = VERIFIED_STAT_LABELS[k];
-    return `${meta.short}${v > 0 ? '+' : ''}${v}${meta.unit}`;
+    const shown = Number.isInteger(v) ? String(v) : v.toFixed(1);
+    return `${meta.short}${v > 0 ? '+' : ''}${shown}${meta.unit}`;
   })
     .filter(Boolean)
     .join(' ');
@@ -101,6 +104,8 @@ export function GemPickerModal({
   isOpen,
   targetName,
   normalTitleId,
+  superRareId,
+  targetCategory,
   currentGemId,
   onSelect,
   onClose,
@@ -130,7 +135,14 @@ export function GemPickerModal({
     };
   }, [isOpen, onClose]);
 
-  const titleMeta = NORMAL_TITLE_MAP[normalTitleId] ?? NORMAL_TITLE_MAP.none;
+  const titleMeta = NORMAL_TITLE_MAP[normalTitleId] ?? NORMAL_TITLE_MAP.none ?? {
+    id: 'none',
+    name: '無称号',
+    plusMult: 1,
+    minusMult: 1,
+    priceMult: 1,
+    note: '',
+  };
 
   const filteredGems = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -302,7 +314,7 @@ export function GemPickerModal({
           <p>
             改造の引き継ぎ目安：基礎能力値は<strong className="font-semibold">等倍</strong>、魔法防御力は
             <strong className="font-semibold">1/4</strong>、その他数値は
-            <strong className="font-semibold">1/2</strong>で加算され、改造先の通常称号倍率がかかります。
+            <strong className="font-semibold">1/2</strong>で加算されます。改造先の通常称号・超レア倍率は戦闘能力値だけにかかり、基礎能力値と必殺率は変化しません。攻撃回数は小手だけ称号倍率を受けます。
             宝石が持つスキル・抵抗・才能・超レア称号は改造では引き継がれず消滅します。
           </p>
         </div>
@@ -338,18 +350,24 @@ export function GemPickerModal({
                 const contribLine = formatStatsLine(contrib);
 
                 const scaledContrib: VerifiedStats = {};
-                if (titleMeta.id !== 'none') {
+                const hasTitleScaling = titleMeta.id !== 'none' || Boolean(superRareId);
+                if (hasTitleScaling) {
                   for (const k of DISPLAY_ORDER) {
                     const v = contrib[k];
                     if (v === undefined || v === 0) continue;
-                    const s = v >= 0 ? v * titleMeta.plusMult : v * titleMeta.minusMult;
-                    scaledContrib[k] =
-                      Number.isInteger(v) && k !== 'hitPct' && k !== 'critPct' && k !== 'mdef'
-                        ? Math.round(s)
-                        : Number(s.toFixed(1));
+                    const titleApplies =
+                      !BASE_STAT_KEYS.includes(k) &&
+                      k !== 'critPct' &&
+                      (k !== 'hits' || targetCategory === '小手');
+                    let scaled = v;
+                    if (titleApplies) {
+                      scaled *= v >= 0 ? titleMeta.plusMult : 1 / titleMeta.plusMult;
+                      if (superRareId) scaled *= 2;
+                    }
+                    scaledContrib[k] = scaled;
                   }
                 }
-                const scaledLine = titleMeta.id !== 'none' ? formatStatsLine(scaledContrib) : '';
+                const scaledLine = hasTitleScaling ? formatStatsLine(scaledContrib) : '';
 
                 return (
                   <button
@@ -380,7 +398,7 @@ export function GemPickerModal({
                     </p>
                     {scaledLine && (
                       <p className="font-mono-num mt-0.5 text-[11px] text-[#FDE68A]">
-                        称号込({titleMeta.name}): {scaledLine}
+                        称号込({titleMeta.name}{superRareId ? '・超レア' : ''}): {scaledLine}
                       </p>
                     )}
                     <p className="font-mono-num mt-0.5 text-[11px] text-[#94A3B8]">

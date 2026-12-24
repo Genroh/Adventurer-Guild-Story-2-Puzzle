@@ -20,13 +20,19 @@ import {
   LOADOUT_TEMPLATES,
   NORMAL_TITLES,
   PERSONALITIES,
+  PERSONALITIES2,
+  PERSONALITY2_MAP,
   PERSONALITY_MAP,
   RACES,
   RACE_MAP,
   SUPER_RARE_TITLES,
   VERIFIED_STAT_LABELS,
+  effectiveMainClassId,
+  isMasterPair,
+  normalizeClassId,
 } from '../data/catalog';
 import type {
+  CharacterSex,
   EquipmentItem,
   EquippedEntry,
   ItemCategory,
@@ -52,9 +58,34 @@ import {
   playTitleSound,
   playUnequipSound,
 } from '../utils/sound';
+import guildHeroTable from '../assets/images/guild_hero_table_1797712222204.jpg';
+import portraitBlade from '../assets/images/portrait_blade_1797712222073.jpg';
+import portraitMage from '../assets/images/portrait_mage_1797712223452.jpg';
+import portraitRogue from '../assets/images/portrait_rogue_1797712225144.jpg';
+import portraitWarrior from '../assets/images/portrait_warrior_1797712221194.jpg';
+
+/** Portrait shown beside the character selectors, grouped by main class. */
+const CLASS_PORTRAITS: Record<string, string> = {
+  warrior: portraitWarrior,
+  swordsman: portraitWarrior,
+  monk: portraitWarrior,
+  lord: portraitWarrior,
+  mage: portraitMage,
+  priest: portraitMage,
+  sage: portraitMage,
+  thief: portraitRogue,
+  hunter: portraitRogue,
+  ninja: portraitRogue,
+  samurai: portraitBlade,
+  kensei: portraitBlade,
+  spellsword: portraitBlade,
+  royal: portraitWarrior,
+};
 
 interface BuilderViewProps {
   raceId: string;
+  sex: CharacterSex;
+  personality2Id: string;
   mainClassId: string;
   subClassId: string;
   personalityId: string;
@@ -65,6 +96,8 @@ interface BuilderViewProps {
   savedBuilds: SavedBuild[];
   onUpdateDraft: (patch: {
     raceId?: string;
+    sex?: CharacterSex;
+    personality2Id?: string;
     mainClassId?: string;
     subClassId?: string;
     personalityId?: string;
@@ -101,7 +134,8 @@ function formatStatBadges(stats: VerifiedStats): string {
     const v = stats[k];
     if (v === undefined || v === 0) return null;
     const meta = VERIFIED_STAT_LABELS[k];
-    return `${meta.short}${v > 0 ? '+' : ''}${v}${meta.unit}`;
+    const shown = Number.isInteger(v) ? String(v) : v.toFixed(1);
+    return `${meta.short}${v > 0 ? '+' : ''}${shown}${meta.unit}`;
   })
     .filter(Boolean)
     .join(' ');
@@ -112,6 +146,8 @@ const makeUid = () => `ld_${Date.now()}_${++uid}`;
 
 export function BuilderView({
   raceId,
+  sex,
+  personality2Id,
   mainClassId,
   subClassId,
   personalityId,
@@ -152,8 +188,25 @@ export function BuilderView({
     return () => window.clearTimeout(t);
   }, [notice]);
 
-  const currentRace = RACE_MAP[raceId] ?? RACES[0];
-  const currentPersonality = PERSONALITY_MAP[personalityId] ?? PERSONALITIES[0];
+  const currentRace = RACE_MAP[raceId] ?? RACES[0] ?? {
+    id: 'human',
+    name: '人間',
+    maxLv: 200,
+    maxLvVerified: true,
+    slotBonus: 0,
+    baseStats: {},
+    sexes: ['male', 'female'] as CharacterSex[],
+    skills: [],
+    note: '',
+  };
+  const currentPersonality2 = PERSONALITY2_MAP[personality2Id] ?? PERSONALITIES2[0];
+  const currentPersonality = PERSONALITY_MAP[personalityId] ?? PERSONALITIES[0] ?? {
+    id: 'none',
+    name: '標準（なし）',
+    slotBonus: 0,
+    skills: [],
+    note: '',
+  };
 
   const analysis = useMemo(
     () =>
@@ -166,9 +219,10 @@ export function BuilderView({
         slotOffset,
         equipped,
         itemMap,
-        baseStats
+        baseStats,
+        { sex, personality2Id }
       ),
-    [raceId, mainClassId, subClassId, personalityId, level, slotOffset, equipped, itemMap, baseStats]
+    [raceId, sex, personality2Id, mainClassId, subClassId, personalityId, level, slotOffset, equipped, itemMap, baseStats]
   );
 
   const maxSlots = analysis.slotBreakdown.total;
@@ -221,6 +275,7 @@ export function BuilderView({
     if (target < 0 || target >= equipped.length) return;
     const next = [...equipped];
     const [moved] = next.splice(index, 1);
+    if (!moved) return;
     next.splice(target, 0, moved);
     onUpdateDraft({ equipped: next });
     playTitleSound();
@@ -229,6 +284,8 @@ export function BuilderView({
   function handleApplyTemplate(tpl: LoadoutTemplate) {
     onUpdateDraft({
       raceId: tpl.raceId,
+      sex: tpl.sex ?? 'male',
+      personality2Id: tpl.personality2Id ?? 'none',
       mainClassId: tpl.mainClassId,
       subClassId: tpl.subClassId,
       personalityId: tpl.personalityId,
@@ -242,13 +299,16 @@ export function BuilderView({
 
   function handleSaveBuild() {
     const name =
-      buildName.trim() || `${CLASS_MAP[mainClassId]?.name ?? '構成'}（${equipped.length}枠）`;
+      buildName.trim() ||
+      `${CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name ?? '構成'}（${equipped.length}枠）`;
     const record: SavedBuild = {
       id: makeUid(),
       name,
       raceId,
-      mainClassId,
-      subClassId,
+      sex,
+      personality2Id,
+      mainClassId: normalizeClassId(mainClassId),
+      subClassId: normalizeClassId(subClassId),
       personalityId,
       level,
       slotOffset,
@@ -265,8 +325,10 @@ export function BuilderView({
   function handleLoadBuild(b: SavedBuild) {
     onUpdateDraft({
       raceId: b.raceId,
-      mainClassId: b.mainClassId,
-      subClassId: b.subClassId,
+      sex: b.sex ?? 'male',
+      personality2Id: b.personality2Id ?? 'none',
+      mainClassId: normalizeClassId(b.mainClassId),
+      subClassId: normalizeClassId(b.subClassId),
       personalityId: b.personalityId,
       level: b.level,
       slotOffset: b.slotOffset,
@@ -289,11 +351,13 @@ export function BuilderView({
       .filter(Boolean)
       .join(' ');
     const lines = [
-      `【${currentRace.name} Lv${level} / 現職:${CLASS_MAP[mainClassId]?.name} / 前職:${CLASS_MAP[subClassId]?.name} / 個性:${currentPersonality.name}】`,
+      `【${currentRace.name}${currentRace.sexes.length > 1 ? `（${sex === 'female' ? '女性' : '男性'}）` : ''} Lv${level} / 現職:${CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name} / 前職:${CLASS_MAP[normalizeClassId(subClassId)]?.name} / 個性:${currentPersonality.name}${currentPersonality2 && currentPersonality2.id !== 'none' ? ` / 個性その2:${currentPersonality2.name}` : ''}】`,
       `枠数: ${equipped.length}/${sb.total}（Lv枠${sb.normalLevelSlots}${sb.hasSlotTalent ? `+才能+${sb.talentBonus}` : ''}+種族${sb.raceBonus}+現職${sb.mainClassBonus}+前職${sb.subClassBonus}+個性${sb.personalityBonus}${sb.manualOffset !== 0 ? `+補正${sb.manualOffset}` : ''}）`,
       ...(statLine ? [`ステータス計算: ${statLine}`] : []),
+      `追加ダメージ: ${analysis.additionalDamage.final} (+${analysis.additionalDamage.base} x ${analysis.additionalDamage.multiplier.toFixed(1)}倍)`,
       `物理軽減合計: -${analysis.physCutPct}% / 攻撃威力: +${analysis.atkAmpPct}% / 魔法威力: +${analysis.magAmpPct}% / 必殺威力: +${analysis.critAmpPct}%`,
       `アイテム獲得+: +${analysis.lootAddPct}% / アイテム獲得倍増: ×${analysis.lootMultFactor.toFixed(2)} / 称号付与+: +${analysis.titleAddPct}%`,
+      `獲得経験値+: +${analysis.expAddPct}% / 経験値倍率: ×${analysis.expMultFactor.toFixed(2)} / 取得GP+: +${analysis.gpAddPct}% / GP倍率: ×${analysis.gpMultFactor.toFixed(2)} / 成長倍率合成: ×${analysis.growthMult.toFixed(2)}`,
       ...(analysis.duplicateSkills.length > 0
         ? [`重複無効(${analysis.duplicateSkills.length}件): ${analysis.duplicateSkills.map((d) => d.label).join(', ')}`]
         : ['重複スキルなし']),
@@ -312,6 +376,25 @@ export function BuilderView({
 
   return (
     <main className="animate-panel-enter mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+      <div className="relative mb-6 overflow-hidden rounded-xl border border-white/10">
+        <img
+          src={guildHeroTable}
+          alt="ランタンの灯るギルドの卓。装備の図面と台帳が広げられている"
+          width={1280}
+          height={714}
+          loading="lazy"
+          decoding="async"
+          className="h-28 w-full object-cover object-[50%_62%] sm:h-40"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0E1319]/85 via-transparent to-transparent"
+        />
+        <p className="font-display absolute bottom-3 left-4 text-sm font-semibold tracking-wide text-[#FDE68A] sm:text-base">
+          ギルド台帳 — 装備編成の記録
+        </p>
+      </div>
+
       {/* Intro & Character Config */}
       <section className="mb-6 rounded-xl border border-white/10 bg-[#151C25] p-5">
         <div className="mb-4 flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-4">
@@ -348,6 +431,15 @@ export function BuilderView({
 
         {/* Character Selectors */}
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+          <img
+            src={CLASS_PORTRAITS[mainClassId.replace(/_master$/, '')] ?? portraitWarrior}
+            alt=""
+            width={56}
+            height={56}
+            loading="lazy"
+            decoding="async"
+            className="h-14 w-14 shrink-0 rounded-lg border border-[#D99B26]/35 object-cover"
+          />
           <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
             <span>種族</span>
             <select
@@ -356,7 +448,9 @@ export function BuilderView({
                 const nextRaceId = e.target.value;
                 const nextRace = RACE_MAP[nextRaceId];
                 const nextLv = nextRace ? Math.min(level, nextRace.maxLv) : level;
-                onUpdateDraft({ raceId: nextRaceId, level: nextLv });
+                const nextSex =
+                  nextRace && !nextRace.sexes.includes(sex) ? nextRace.sexes[0] : sex;
+                onUpdateDraft({ raceId: nextRaceId, level: nextLv, sex: nextSex });
               }}
               className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
             >
@@ -369,14 +463,28 @@ export function BuilderView({
             </select>
           </label>
 
+          {currentRace.sexes.length > 1 && (
+            <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
+              <span>性別</span>
+              <select
+                value={sex}
+                onChange={(e) => onUpdateDraft({ sex: e.target.value as CharacterSex })}
+                className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
+              >
+                <option value="male">男性</option>
+                <option value="female">女性</option>
+              </select>
+            </label>
+          )}
+
           <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
             <span>現職</span>
             <select
-              value={mainClassId}
+              value={normalizeClassId(mainClassId)}
               onChange={(e) => onUpdateDraft({ mainClassId: e.target.value })}
               className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
             >
-              {CLASSES.filter((c) => c.id !== 'none').map((c) => (
+              {CLASSES.filter((c) => c.id !== 'none' && !c.isMaster).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                   {c.slotBonus > 0
@@ -392,11 +500,11 @@ export function BuilderView({
           <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
             <span>前職</span>
             <select
-              value={subClassId}
+              value={normalizeClassId(subClassId)}
               onChange={(e) => onUpdateDraft({ subClassId: e.target.value })}
               className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
             >
-              {CLASSES.map((c) => (
+              {CLASSES.filter((c) => !c.isMaster).map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                   {c.slotBonus > 0
@@ -409,6 +517,17 @@ export function BuilderView({
             </select>
           </label>
 
+          {isMasterPair(mainClassId, subClassId) ? (
+            <span className="rounded border border-[#D99B26]/50 bg-[#D99B26]/10 px-2 py-1 text-[11px] font-medium text-[#FDE68A]">
+              {CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name}
+              （同職転職・職業スキル強化）
+            </span>
+          ) : (
+            <span className="text-[11px] text-[#64748B]">
+              現職と前職を同じ職業にするとマスター職になります
+            </span>
+          )}
+
           <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
             <span>個性</span>
             <select
@@ -420,6 +539,21 @@ export function BuilderView({
                 <option key={p.id} value={p.id}>
                   {p.name}
                   {p.slotBonus > 0 ? ` (+${p.slotBonus}枠)` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
+            <span>個性その2</span>
+            <select
+              value={personality2Id}
+              onChange={(e) => onUpdateDraft({ personality2Id: e.target.value })}
+              className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
+            >
+              {PERSONALITIES2.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
                 </option>
               ))}
             </select>
@@ -539,7 +673,9 @@ export function BuilderView({
         {/* Left Column: Calculated Stats, Aggregated Skill Math & Duplicate Checker */}
         <aside className="space-y-5 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:pr-1">
           <StatsSummaryCard
+            character={analysis.character}
             computedStats={analysis.computedStats}
+            additionalDamage={analysis.additionalDamage}
             baseStats={baseStats}
             unappliedStatNotes={analysis.unappliedStatNotes}
             onChangeBaseStats={(next) => onUpdateDraft({ baseStats: next })}
@@ -617,16 +753,16 @@ export function BuilderView({
                 </dd>
               </div>
               <div className="flex items-baseline justify-between border-b border-white/5 pb-1.5">
-                <dt className="text-[#94A3B8]">取得GP倍率</dt>
+                <dt className="text-[#94A3B8]">取得GP+ / 倍率</dt>
                 <dd className="font-mono-num font-medium text-[#CBD5E1]">
-                  ×{analysis.gpMultFactor.toFixed(2)}
+                  +{analysis.gpAddPct}% / ×{analysis.gpMultFactor.toFixed(2)}
                 </dd>
               </div>
               <div className="flex items-baseline justify-between">
                 <dt className="text-[#94A3B8]">成長倍率スキル</dt>
                 <dd className="font-mono-num font-medium text-[#FDE68A]">
                   {analysis.growthValues.length > 0
-                    ? analysis.growthValues.map((v) => `×${v.toFixed(1)}`).join(' · ')
+                    ? `${analysis.growthValues.map((v) => `×${v.toFixed(1)}`).join(' · ')}（合成×${analysis.growthMult.toFixed(2)}）`
                     : '—'}
                 </dd>
               </div>
@@ -776,7 +912,9 @@ export function BuilderView({
                         {b.name}
                       </p>
                       <p className="text-[11px] text-[#94A3B8]">
-                        {CLASS_MAP[b.mainClassId]?.name} Lv{b.level} · {b.equipped.length}/
+                        {RACE_MAP[b.raceId]?.name}{' '}
+                        {CLASS_MAP[effectiveMainClassId(b.mainClassId, b.subClassId)]?.name} Lv
+                        {b.level} · {b.equipped.length}/
                         {
                           computeSlotBreakdown(
                             b.raceId,
@@ -1007,12 +1145,13 @@ export function BuilderView({
                           if (val) playSuperRareSound();
                           else playUnequipSound();
                         }}
-                        className="max-w-[175px] cursor-pointer rounded border border-[#D99B26]/40 bg-[#0E1319] px-2 py-1 text-xs text-[#FDE68A]"
+                        aria-label="超レア称号（図鑑番号順）"
+                        className="max-w-[210px] cursor-pointer rounded border border-[#D99B26]/40 bg-[#0E1319] px-2 py-1 text-xs text-[#FDE68A]"
                       >
                         <option value="">なし</option>
                         {SUPER_RARE_TITLES.map((sr) => (
                           <option key={sr.id} value={sr.id}>
-                            {sr.name}
+                            No.{sr.no} {sr.name}
                           </option>
                         ))}
                       </select>
@@ -1082,7 +1221,7 @@ export function BuilderView({
             />
           </label>
 
-          <div className="mb-3 flex shrink-0 gap-1.5 overflow-x-auto pb-1.5">
+          <div className="mb-3 flex shrink-0 flex-wrap gap-1.5 pb-1.5">
             {(['すべて', ...ITEM_CATEGORIES] as const).map((cat) => (
               <button
                 key={cat}
@@ -1150,6 +1289,8 @@ export function BuilderView({
         isOpen={gemPickerEntry !== null}
         targetName={gemPickerEntry ? itemMap[gemPickerEntry.itemId]?.name ?? '装備' : ''}
         normalTitleId={gemPickerEntry?.normalTitleId ?? 'none'}
+        superRareId={gemPickerEntry?.superRareId ?? null}
+        targetCategory={gemPickerEntry ? itemMap[gemPickerEntry.itemId]?.category : undefined}
         currentGemId={gemPickerEntry?.gemModId ?? null}
         onSelect={(gemId) => {
           if (!gemPickerEntry) return;

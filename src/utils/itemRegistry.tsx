@@ -9,7 +9,6 @@ import {
 } from 'react';
 import { EQUIPMENT_ITEMS } from '../data/catalog';
 import type { EquipmentItem, ItemRegistryData } from '../types';
-import { loadItemRegistry, saveItemRegistry } from './storage';
 
 const BASE_ITEM_IDS = new Set(EQUIPMENT_ITEMS.map((i) => i.id));
 const BASE_ITEM_MAP: Record<string, EquipmentItem> = Object.fromEntries(
@@ -65,12 +64,22 @@ function sanitizeItem(raw: unknown): EquipmentItem | null {
   };
 }
 
-export function ItemRegistryProvider({ children }: { children: ReactNode }) {
-  const [registry, setRegistry] = useState<ItemRegistryData>(() => loadItemRegistry());
+export function ItemRegistryProvider({
+  children,
+  initialRegistry,
+  onRegistryChange,
+}: {
+  children: ReactNode;
+  /** Registry loaded from localStorage (see App). */
+  initialRegistry: ItemRegistryData;
+  /** Called on every change; App persists it to localStorage. */
+  onRegistryChange: (registry: ItemRegistryData) => void;
+}) {
+  const [registry, setRegistry] = useState<ItemRegistryData>(initialRegistry);
 
   useEffect(() => {
-    saveItemRegistry(registry);
-  }, [registry]);
+    onRegistryChange(registry);
+  }, [registry, onRegistryChange]);
 
   const overrideIds = useMemo(
     () => new Set(Object.keys(registry.overrides).filter((id) => BASE_ITEM_IDS.has(id))),

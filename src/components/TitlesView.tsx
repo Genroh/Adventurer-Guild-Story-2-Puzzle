@@ -33,6 +33,8 @@ export function TitlesView() {
       }
       if (!q) return true;
       return (
+        String(sr.no) === q ||
+        `no.${sr.no}`.includes(q) ||
         sr.name.toLowerCase().includes(q) ||
         sr.note.toLowerCase().includes(q) ||
         (sr.artifactExchange ?? '').toLowerCase().includes(q) ||
@@ -49,7 +51,7 @@ export function TitlesView() {
         </h1>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-[#94A3B8]">
           冒険者ギルド物語2の攻略Wiki（atwiki / WIKIWIKI）で確認された実在データです。
-          通常称号の最上位は「壊れた」（プラス×5.00 / マイナス×0.20）で、高称号になるほどデメリット補正が小さくなります。
+          通常称号の最上位は「壊れた」（プラス×5.00 / マイナス×0.20）で、高称号になるほどデメリット補正が小さくなります。称号倍率は戦闘能力値にかかりますが、力・知恵などの基本能力値と必殺率は変化せず、攻撃回数は小手だけ影響を受けます。超レア称号は同じ例外で対象の戦闘能力値を2倍します。
         </p>
       </div>
 
@@ -114,10 +116,10 @@ export function TitlesView() {
         <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2 className="font-display text-xl font-semibold text-[#F8FAFC]">
-              超レア称号（Wiki確認済み {SUPER_RARE_TITLES.length}種抜粋）
+              超レア称号（全{SUPER_RARE_TITLES.length}種・図鑑番号順）
             </h2>
             <p className="mt-1 text-xs text-[#94A3B8]">
-              主な効果スキルおよび神器交換ルートを掲載しています。完全全件は攻略Wikiの超レア全体表を参照してください。
+              Wiki「称号付きアイテム」の図鑑番号1〜80と効果表から、固有スキルを全件掲載しています。威力・軽減・獲得系・成長・変換・固定加算などは編成の集計とステータス計算へ反映されます。戦闘行動・回復・吸収・攻防戦術など数値集計の対象外スキルも保持し、重複判定の対象になりますが、数値集計には未反映です。
             </p>
           </div>
 
@@ -127,7 +129,7 @@ export function TitlesView() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="称号名・スキル・神器名で検索"
+              placeholder="図鑑番号・称号名・スキル・神器名で検索"
               className="w-64 rounded-md border border-white/10 bg-[#151C25] py-2 pl-9 pr-3 text-sm text-[#F8FAFC] placeholder:text-[#64748B] focus:border-[#D99B26]"
             />
           </label>
@@ -150,6 +152,10 @@ export function TitlesView() {
           ))}
         </div>
 
+        <p className="mb-3 text-xs text-[#64748B]" aria-live="polite">
+          {filteredSuperRares.length}種を表示中（全{SUPER_RARE_TITLES.length}種）
+        </p>
+
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {filteredSuperRares.map((sr) => (
             <article
@@ -157,7 +163,10 @@ export function TitlesView() {
               className="rounded-lg border border-white/10 bg-[#151C25] p-5 transition-colors hover:border-[#D99B26]/40"
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 className="font-display text-lg font-semibold text-[#FDE68A]">{sr.name}</h3>
+                <h3 className="font-display text-lg font-semibold text-[#FDE68A]">
+                  <span className="font-mono-num mr-2 text-sm text-[#D99B26]">No.{sr.no}</span>
+                  {sr.name}
+                </h3>
                 {sr.artifactExchange && (
                   <span className="text-[11px] text-[#D99B26]">神器交換あり</span>
                 )}

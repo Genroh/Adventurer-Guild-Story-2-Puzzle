@@ -2,15 +2,25 @@ import {
   CLASS_MAP,
   ITEM_MAP,
   NORMAL_TITLE_MAP,
+  PERSONALITY2_MAP,
   PERSONALITY_MAP,
   RACE_MAP,
   SUPER_RARE_MAP,
+  effectiveMainClassId,
+  normalizeClassId,
 } from '../data/catalog';
 import type {
+  AdditionalDamageInfo,
+  BasicStatKey,
+  CharacterBaseInfo,
+  CharacterSex,
+  ClassDef,
+  CombatStatKey,
   EquipmentItem,
   EquippedEntry,
   ItemCategory,
   PuzzleAnalysis,
+  RaceDef,
   SkillEntry,
   SkillOccurrence,
   SlotBreakdown,
@@ -178,7 +188,7 @@ export function computeGemModContribution(gem: EquipmentItem | null | undefined)
     } else {
       scaled = raw * 0.5;
     }
-    out[k] = Number.isInteger(scaled) ? scaled : Number(scaled.toFixed(1));
+    out[k] = scaled;
   }
   return out;
 }
@@ -196,14 +206,20 @@ export function computeSlotBreakdown(
   slotOffset: number
 ): SlotBreakdown {
   const race = RACE_MAP[raceId];
-  const mainCls = CLASS_MAP[mainClassId];
-  const isDistinctSub = Boolean(subClassId && subClassId !== 'none' && subClassId !== mainClassId);
-  const subCls = isDistinctSub ? CLASS_MAP[subClassId] : undefined;
+  // マスター職は現職と前職が同系統（同職転職）の時だけ。前職は通常職として扱う。
+  const mainCls = CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)];
+  const subClsRaw = CLASS_MAP[normalizeClassId(subClassId)];
+  const isDistinctSub = Boolean(
+    subClsRaw && subClsRaw.lineId !== 'none' && subClsRaw.lineId !== mainCls?.lineId
+  );
+  const subCls = isDistinctSub ? subClsRaw : undefined;
   const pers = PERSONALITY_MAP[personalityId];
 
   const hasSlotTalent = Boolean(mainCls?.hasSlotTalent || subCls?.hasSlotTalent);
-  const normalLevelSlots = lookupBaseSlotsByLevel(level, false);
-  const levelSlots = lookupBaseSlotsByLevel(level, hasSlotTalent);
+  // 魔造生物は[魔造Lv99]完成体でアイテム装備可能数がLv120相当になる（Wiki「種族データ」）
+  const slotLevel = raceId === 'homunculus' && level >= 99 ? 120 : level;
+  const normalLevelSlots = lookupBaseSlotsByLevel(slotLevel, false);
+  const levelSlots = lookupBaseSlotsByLevel(slotLevel, hasSlotTalent);
   const talentBonus = levelSlots - normalLevelSlots;
 
   const seenBonusSources = new Map<number, string>();
@@ -257,17 +273,31 @@ export function computeSlotBreakdown(
 }
 
 /**
- * Apply real 冒ギル2 normal title scaling:
- * (base item stats + gem modification contribution) scaled by plusMult / minusMult.
+ * 装備1件の性能（通常称号・超レア称号・宝石改造込み）。
+ *
+ * Wiki「称号付きアイテム」「ステータスについて」の例外をそのまま適用する:
+ * - 基本能力値6種と必殺率は通常称号・超レア称号で変化しない
+ * - 攻撃回数は小手だけ通常称号・超レア称号の影響を受ける
+ * - 超レア称号は対象の戦闘能力値を2倍する（マイナス性能も2倍）
+ * - マイナス性能の通常称号倍率は表示用の丸め値ではなくプラス倍率の逆数
+ * 途中では丸めない。ゲーム内表示の整数化は最終値でのみ行う。
  */
 export function computeEntryStats(
   entry: EquippedEntry,
   itemMap: Record<string, EquipmentItem> = ITEM_MAP
 ): VerifiedStats {
   const item = itemMap[entry.itemId];
-  const nt = NORMAL_TITLE_MAP[entry.normalTitleId] ?? NORMAL_TITLE_MAP.none;
+  const nt = NORMAL_TITLE_MAP[entry.normalTitleId] ?? NORMAL_TITLE_MAP.none ?? {
+    id: 'none',
+    name: '無称号',
+    plusMult: 1,
+    minusMult: 1,
+    priceMult: 1,
+    note: '',
+  };
   const gem = entry.gemModId && !item?.isGem ? itemMap[entry.gemModId] : null;
   const gemContrib = computeGemModContribution(gem);
+  const hasSuperRare = Boolean(entry.superRareId && SUPER_RARE_MAP[entry.superRareId]);
 
   const out: VerifiedStats = {};
   if (!item) return out;
@@ -282,20 +312,31 @@ export function computeEntryStats(
       out[k] = 0;
       continue;
     }
-    const scaled = combined >= 0 ? combined * nt.plusMult : combined * nt.minusMult;
-    out[k] =
-      Number.isInteger(combined) &&
-      k !== 'hitPct' &&
+    const titleApplies =
+      !BASE_STAT_KEYS.includes(k) &&
       k !== 'critPct' &&
-      k !== 'hits' &&
-      k !== 'mdef'
-        ? Math.round(scaled)
-        : Number(scaled.toFixed(1));
+      (k !== 'hits' || item.category === '小手');
+    let scaled = combined;
+    if (titleApplies) {
+      scaled *= combined >= 0 ? nt.plusMult : 1 / nt.plusMult;
+      if (hasSuperRare) scaled *= 2;
+    }
+    out[k] = scaled;
   }
   return out;
 }
 
-const SKILL_STAT_NAME_MAP: Record<string, keyof VerifiedStats> = {
+// ---------------------------------------------------------------------------
+// ステータス計算（Wiki「ステータスについて」2026-12-25 照合）
+//
+// 素の戦闘能力値 = 基本能力式 × (1 + Lv依存式 × 能力値係数 × 現職の職業係数
+//                  × [成長◯倍]) × [才能][無能]
+// 最大HP・命中精度・罠解除は定数項あり、必殺率は下限0、攻撃回数は専用式。
+// 職業係数は現職のみ（前職はパッシブスキル継承のみ）。
+// [半減]◯◯ は素の値ではなく全体への ×0.5（[◯倍]能力値）として扱う。
+// ---------------------------------------------------------------------------
+
+const SKILL_STAT_NAME_MAP: Record<string, CombatStatKey> = {
   攻撃力: 'atk',
   防御力: 'def',
   命中: 'hitPct',
@@ -315,10 +356,44 @@ const SKILL_STAT_NAME_MAP: Record<string, keyof VerifiedStats> = {
   罠解除: 'trap',
 };
 
+const COMBAT_STAT_KEYS: CombatStatKey[] = [
+  'atk',
+  'hitPct',
+  'critPct',
+  'hits',
+  'def',
+  'eva',
+  'mag',
+  'heal',
+  'mdef',
+  'hp',
+  'trap',
+];
+
+const BASIC_KEYS: BasicStatKey[] = ['str', 'wis', 'spr', 'vit', 'agi', 'luk'];
+
+/** 能力値係数（Wiki「ステータスについて」能力毎の使用値） */
+const STAT_COEFFICIENTS: Record<CombatStatKey, number> = {
+  hp: 10,
+  atk: 1,
+  hitPct: 2,
+  hits: 0.025,
+  critPct: 0.16,
+  def: 1,
+  eva: 1,
+  mag: 1,
+  heal: 2,
+  mdef: 1,
+  trap: 0.5,
+};
+
 const EQUIP_MULT_TARGETS: Record<string, { category: ItemCategory; subPrefix?: string }> = {
   刀: { category: '刀' },
   剣: { category: '剣' },
   細剣: { category: '細剣' },
+  槍: { category: '槍・斧・槌', subPrefix: '槍' },
+  斧: { category: '槍・斧・槌', subPrefix: '斧' },
+  槌: { category: '槍・斧・槌', subPrefix: '槌' },
   弓: { category: '弓' },
   小手: { category: '小手' },
   鎧: { category: '鎧' },
@@ -327,16 +402,32 @@ const EQUIP_MULT_TARGETS: Record<string, { category: ItemCategory; subPrefix?: s
   法衣: { category: '法衣' },
   ワンド: { category: 'ワンド・ロッド・杖', subPrefix: 'ワンド' },
   ロッド: { category: 'ワンド・ロッド・杖', subPrefix: 'ロッド' },
+  杖: { category: 'ワンド・ロッド・杖', subPrefix: '杖' },
   魔道書: { category: '魔道書' },
   宝石: { category: '宝石' },
   その他: { category: 'その他' },
 };
 
-const FLOAT_STAT_KEYS = new Set<keyof VerifiedStats>(['hitPct', 'critPct', 'hits', 'mdef']);
-
-function roundStatValue(key: keyof VerifiedStats, value: number): number {
+/** 内訳表示用の丸め（計算途中では使わない） */
+function roundStatValue(_key: keyof VerifiedStats, value: number): number {
   if (!Number.isFinite(value)) return 0;
-  return FLOAT_STAT_KEYS.has(key) ? Number(value.toFixed(1)) : Math.round(value);
+  return Number(value.toFixed(1));
+}
+
+/** ゲーム内表示の整数化（小数以下切り捨て。浮動小数点誤差だけ吸収する） */
+function truncStatValue(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.trunc(value + Math.sign(value) * 1e-7);
+}
+
+/** 0.5切り捨ての四捨五入（攻撃回数用） */
+function roundHalfDown(value: number): number {
+  return Math.ceil(value - 0.5);
+}
+
+/** 装備品ごとの攻撃回数整数化（+0.5は0、-0.5も0、±0.7は±1） */
+function roundItemHits(value: number): number {
+  return Math.sign(value) * Math.ceil(Math.abs(value) - 0.5);
 }
 
 function makeEmptyStats(): Required<VerifiedStats> {
@@ -361,15 +452,81 @@ function makeEmptyStats(): Required<VerifiedStats> {
   };
 }
 
+/**
+ * Lv依存式（Wiki「ステータスについて」）。
+ * 人間はLv80超で伸びが緩やかになり、Lv200で他種族Lv125相当。
+ * 魔造生物は[魔造Lv99]完成体で1.2倍（Lv99時点で他種族Lv108相当）。
+ */
+export function lvDependencyFactor(raceId: string, level: number): number {
+  const lv = Math.max(1, Math.floor(Number.isFinite(level) ? level : 1));
+  let factor: number;
+  if (lv <= 30) factor = lv * 0.1;
+  else if (lv <= 60) factor = lv * 0.15 - 1.5;
+  else if (raceId === 'human') {
+    if (lv <= 100) factor = lv * 0.225 - 6;
+    else if (lv <= 150) factor = lv * 0.1125 + 5.25;
+    else if (lv <= 180) factor = lv * 0.16875 - 3.1875;
+    else factor = lv * 0.253125 - 18.375;
+  } else if (lv <= 80) factor = lv * 0.225 - 6;
+  else factor = lv * 0.45 - 24;
+  if (raceId === 'homunculus' && lv >= 99) factor *= 1.2;
+  return factor;
+}
+
+/** 攻撃回数専用のLv依存式（Wiki表: ～100 Lv×2/9、100～171 Lv×2/13+800/117、172～ Lv×1/10+15） */
+export function hitsLvDependencyFactor(level: number): number {
+  const lv = Math.max(1, Math.floor(Number.isFinite(level) ? level : 1));
+  if (lv <= 100) return (lv * 2) / 9;
+  if (lv <= 171) return (lv * 2) / 13 + 800 / 117;
+  return lv / 10 + 15;
+}
+
+/** 敏捷依存式（Wiki表。敏捷20以下は全て20、35で50.00） */
+const AGI_DEPENDENCY_TABLE: [number, number][] = [
+  [20, 20],
+  [21, 20.84],
+  [22, 21.74],
+  [23, 22.72],
+  [24, 23.8],
+  [25, 25],
+  [26, 26.34],
+  [27, 27.82],
+  [28, 29.46],
+  [29, 31.26],
+  [30, 33.33],
+  [31, 35.7],
+  [32, 38.48],
+  [33, 41.68],
+  [34, 45.52],
+  [35, 50],
+];
+
+export function agilityDependency(agi: number): number {
+  if (agi <= 20) return 20;
+  const last = AGI_DEPENDENCY_TABLE[AGI_DEPENDENCY_TABLE.length - 1];
+  if (!last || agi >= last[0]) return last ? last[1] : 50;
+  for (let i = 1; i < AGI_DEPENDENCY_TABLE.length; i++) {
+    const cur = AGI_DEPENDENCY_TABLE[i];
+    const prev = AGI_DEPENDENCY_TABLE[i - 1];
+    if (!cur || !prev) continue;
+    if (agi <= cur[0]) {
+      const t = (agi - prev[0]) / (cur[0] - prev[0]);
+      return prev[1] + (cur[1] - prev[1]) * t;
+    }
+  }
+  return 50;
+}
+
 interface ParsedConversion {
-  kind: 'pct' | 'hitsMult';
-  src: keyof VerifiedStats;
-  target: keyof VerifiedStats;
-  factor: number; // pct: N/100, hitsMult: N
+  src: CombatStatKey;
+  /** 2つ目の変換元（戦士マスター不死身の防御+回避など） */
+  src2?: CombatStatKey;
+  target: CombatStatKey;
+  factor: number;
   label: string;
 }
 
-const CONVERSION_TARGET_ORDER: Record<keyof VerifiedStats, number> = {
+const CONVERSION_TARGET_ORDER: Record<CombatStatKey, number> = {
   hits: 0,
   heal: 1,
   mag: 2,
@@ -380,101 +537,422 @@ const CONVERSION_TARGET_ORDER: Record<keyof VerifiedStats, number> = {
   mdef: 3,
   critPct: 3,
   trap: 3,
-  str: 3,
-  wis: 3,
-  spr: 3,
-  vit: 3,
-  agi: 3,
-  luk: 3,
   hp: 4,
 };
+
+interface CharacterContext {
+  race: RaceDef;
+  sex: CharacterSex;
+  mainCls: ClassDef | undefined;
+  subCls: ClassDef | undefined;
+  level: number;
+  personality2Id: string;
+}
+
+interface JobSkillEffects {
+  equipMults: { target: string; factor: number; label: string }[];
+  conversions: ParsedConversion[];
+  totalMults: { key: CombatStatKey; factor: number; label: string }[];
+  critAmpPct: number;
+  additionalDamageMult: number;
+  expPartyMult: number;
+  gpPartyMult: number;
+  notes: CharacterBaseInfo['jobSkillNotes'];
+}
+
+/**
+ * 現職の職業スキル（Lv15/30/70）のうちステータス計算へ直接効くものを反映する。
+ * 前職の職業スキルは継承されない（Wiki「職業データ」）。
+ * パーティ全体・戦闘中条件・威力系など単体ステータスに乗らないものは注記のみ。
+ */
+function collectJobSkillEffects(mainCls: ClassDef | undefined, level: number): JobSkillEffects {
+  const out: JobSkillEffects = {
+    equipMults: [],
+    conversions: [],
+    totalMults: [],
+    critAmpPct: 0,
+    additionalDamageMult: 1,
+    expPartyMult: 1,
+    gpPartyMult: 1,
+    notes: [],
+  };
+  if (!mainCls || mainCls.lineId === 'none') return out;
+  const master = Boolean(mainCls.isMaster);
+  const line = mainCls.lineId;
+  const equip = (lv: number, name: string, targets: string[], normal: number, masterFactor: number) => {
+    if (level < lv) return;
+    const factor = master ? masterFactor : normal;
+    for (const target of targets) {
+      out.equipMults.push({ target, factor, label: `[${mainCls.name}Lv${lv}]${name}（${target}×${factor}）` });
+    }
+    out.notes.push({
+      label: `[${mainCls.name}Lv${lv}]${name}`,
+      applied: true,
+      note: `${targets.join('・')}の性能×${factor}を装備分へ反映`,
+    });
+  };
+  const noteOnly = (lv: number, name: string, note: string) => {
+    if (level < lv) return;
+    out.notes.push({ label: `[${mainCls.name}Lv${lv}]${name}`, applied: false, note });
+  };
+
+  switch (line) {
+    case 'warrior':
+      noteOnly(15, '鉄壁', '後列へのダメージ軽減のため単体ステータス未反映');
+      if (level >= 30) {
+        out.conversions.push({
+          src: 'def',
+          src2: master ? 'eva' : undefined,
+          target: 'hp',
+          factor: 1,
+          label: `[${mainCls.name}Lv30]不死身`,
+        });
+        out.notes.push({
+          label: `[${mainCls.name}Lv30]不死身`,
+          applied: true,
+          note: master ? '防御力+回避能力を最大HPへ加算' : '防御力を最大HPへ加算',
+        });
+      }
+      equip(70, '完全武装', ['盾', '法衣'], 1.3, 1.4);
+      break;
+    case 'swordsman':
+      noteOnly(15, '打ち合い', '反撃系のため未反映');
+      noteOnly(30, '魔法支援', '追撃系のため未反映');
+      equip(70, '激闘', ['鎧'], 1.3, 1.4);
+      if (level >= 70) noteOnly(70, '激闘（攻撃時増大）', '攻撃ごとのダメージ増大は戦闘中補正のため未反映');
+      break;
+    case 'thief':
+      noteOnly(15, '幸運', 'レア率倍率はアイテム獲得集計へ未反映');
+      noteOnly(30, '2回行動', '行動回数のため未反映');
+      equip(70, '危機回避', ['小手'], 1.3, 1.4);
+      break;
+    case 'priest':
+      noteOnly(15, '保護', '後列への魔法ダメージ軽減のため未反映');
+      noteOnly(30, '祝福', 'パーティ全体の魔法威力のため未反映');
+      equip(70, '救出', ['ロッド'], 1.3, 1.4);
+      break;
+    case 'mage':
+      noteOnly(15, '魔力増幅(%)', '攻撃魔法ダメージ補正のため未反映');
+      noteOnly(30, '魔力吸収', '魔法再使用のため未反映');
+      equip(70, '破壊魔法', ['ワンド'], 1.3, 1.4);
+      break;
+    case 'hunter':
+      noteOnly(15, '追撃', '追撃系のため未反映');
+      if (level >= 30) {
+        const pct = master ? 35 : 25;
+        out.conversions.push({
+          src: 'heal',
+          target: 'hitPct',
+          factor: pct / 100,
+          label: `[${mainCls.name}Lv30]精神集中`,
+        });
+        out.notes.push({
+          label: `[${mainCls.name}Lv30]精神集中`,
+          applied: true,
+          note: `魔法回復量の${pct}%を命中精度へ加算`,
+        });
+      }
+      if (level >= 70) {
+        equip(70, '見破り', ['弓'], 1.3, 1.4);
+        const factor = master ? 1.4 : 1.3;
+        out.totalMults.push({ key: 'hitPct', factor, label: `[${mainCls.name}Lv70]見破り（命中精度×${factor}）` });
+        out.notes.push({
+          label: `[${mainCls.name}Lv70]見破り（命中）`,
+          applied: true,
+          note: `本人の命中精度×${factor}を反映（パーティ分は対象外）`,
+        });
+      }
+      break;
+    case 'monk':
+      if (level >= 15) {
+        out.notes.push({
+          label: `[${mainCls.name}Lv15]不殺`,
+          applied: true,
+          note: master ? '攻撃力を1に固定' : '攻撃力を半分に固定',
+        });
+      }
+      if (level >= 30) {
+        out.expPartyMult = Math.max(out.expPartyMult, master ? 1.4 : 1.3);
+        out.notes.push({
+          label: `[${mainCls.name}Lv30]人徳`,
+          applied: true,
+          note: '取得経験値倍率へ反映（修行と重なる場合は高い方のみ）',
+        });
+      }
+      if (level >= 70) {
+        equip(70, '修行', ['その他'], 1.8, 2.0);
+        out.expPartyMult = Math.max(out.expPartyMult, master ? 1.8 : 1.7);
+        out.notes.push({
+          label: `[${mainCls.name}Lv70]修行（経験）`,
+          applied: true,
+          note: '取得経験値倍率へ反映（人徳と重なる場合は高い方のみ）',
+        });
+      }
+      break;
+    case 'samurai':
+      if (level >= 15) {
+        out.notes.push({
+          label: `[${mainCls.name}Lv15]一撃必殺`,
+          applied: true,
+          note: `攻撃回数1回の時に攻撃力×${master ? 2.4 : 2.0}を反映（攻撃威力のLv増大分は未反映）`,
+        });
+      }
+      noteOnly(30, '不屈', 'HP減少時のダメージ補正のため未反映');
+      equip(70, '剣豪', ['刀'], 1.2, 1.3);
+      if (level >= 70) {
+        const critAmpPct = master ? 30 : 20;
+        out.critAmpPct += critAmpPct;
+        out.notes.push({
+          label: `[${mainCls.name}Lv70]剣豪（必殺威力）`,
+          applied: true,
+          note: `必殺威力+${critAmpPct}%を集計へ反映`,
+        });
+      }
+      break;
+    case 'kensei':
+      noteOnly(15, '連続攻撃(%)', '減衰・ダメージ補正のため未反映');
+      if (level >= 30) {
+        out.notes.push({
+          label: `[${mainCls.name}Lv30]心眼`,
+          applied: true,
+          note: `命中精度が攻撃力の2倍超の時に命中精度×${master ? 2.4 : 2.0}を反映`,
+        });
+      }
+      equip(70, '見切り', ['細剣'], 1.3, 1.4);
+      break;
+    case 'spellsword':
+      noteOnly(15, 'ブースト', 'HP条件付きダメージ補正のため未反映');
+      noteOnly(30, '剣と魔法', '連続行動のため未反映');
+      if (level >= 70) {
+        equip(70, '魔人', ['剣'], 1.3, 1.4);
+        out.conversions.push({
+          src: 'atk',
+          target: 'hp',
+          factor: 1 / 3,
+          label: `[${mainCls.name}Lv70]魔人`,
+        });
+        out.notes.push({
+          label: `[${mainCls.name}Lv70]魔人（HP）`,
+          applied: true,
+          note: '攻撃力の1/3を最大HPへ加算',
+        });
+      }
+      break;
+    case 'sage':
+      if (level >= 15) {
+        const factor = 1 + level * (master ? 0.01 : 0.008);
+        out.equipMults.push({
+          target: '魔道書',
+          factor,
+          label: `[${mainCls.name}Lv15]魔道書装備（魔道書×${factor.toFixed(2)}）`,
+        });
+        out.notes.push({
+          label: `[${mainCls.name}Lv15]魔道書装備`,
+          applied: true,
+          note: `魔道書の性能×${factor.toFixed(2)}（Lv×${master ? '1.0' : '0.8'}%増大）を装備分へ反映`,
+        });
+      }
+      noteOnly(30, '連続詠唱(%)', '魔法回数・威力補正のため未反映');
+      equip(70, '回復結界', ['魔道書'], 1.2, 1.3);
+      break;
+    case 'ninja':
+      noteOnly(15, '隠密', '探索時間短縮のため未反映');
+      noteOnly(30, '達人', '反撃系のため未反映');
+      noteOnly(70, '必殺連撃', '必殺威力・再攻撃のため未反映');
+      break;
+    case 'lord':
+      noteOnly(15, '守護', '後列へのブレスダメージ軽減のため未反映');
+      noteOnly(30, '指揮', 'パーティ全体の攻撃ダメージ補正のため未反映');
+      equip(70, '貫通', ['重鎧'], 1.3, 1.4);
+      if (level >= 70) {
+        out.additionalDamageMult = master ? 2.2 : 1.8;
+        out.notes.push({
+          label: `[${mainCls.name}Lv70]貫通（追加ダメージ）`,
+          applied: true,
+          note: `追加ダメージ倍率×${out.additionalDamageMult}を反映`,
+        });
+      }
+      break;
+    case 'royal':
+      noteOnly(15, '賠償', 'GP減少のため未反映');
+      if (level >= 30) {
+        out.gpPartyMult = Math.max(out.gpPartyMult, master ? 1.4 : 1.3);
+        out.notes.push({
+          label: `[${mainCls.name}Lv30]栄華`,
+          applied: true,
+          note: '取得GP倍率へ反映（搾取と重なる場合は高い方のみ）',
+        });
+      }
+      if (level >= 70) {
+        equip(70, '搾取', ['宝石'], 1.8, 2.0);
+        out.gpPartyMult = Math.max(out.gpPartyMult, master ? 2.0 : 1.8);
+        out.notes.push({
+          label: `[${mainCls.name}Lv70]搾取（GP）`,
+          applied: true,
+          note: '取得GP倍率へ反映（栄華と重なる場合は高い方のみ）',
+        });
+      }
+      break;
+    default:
+      break;
+  }
+  return out;
+}
+
+function additionalStrengthFactor(str: number): number {
+  if (str <= 10) return 0.04;
+  if (str <= 20) return 0.004 * str;
+  if (str <= 25) return 0.008 * (str - 10);
+  if (str <= 30) return 0.024 * (str - 20);
+  if (str <= 33) return 0.04 * (str - 24);
+  return 0.06 * (str - 27);
+}
+
+function additionalAgilityFactor(agi: number): number {
+  if (agi <= 10) return 0.04;
+  if (agi <= 15) return 0.008 * (agi - 5);
+  if (agi <= 25) return 0.012 * (agi - 25 / 3);
+  if (agi <= 30) return 0.016 * (agi - 12.5);
+  return 0.024 * (agi - 55 / 3);
+}
 
 function computeAllStats(
   equipped: EquippedEntry[],
   itemMap: Record<string, EquipmentItem>,
   activeSkills: SkillOccurrence[],
-  baseStats?: VerifiedStats
+  baseStats: VerifiedStats | undefined,
+  char: CharacterContext
 ): {
   rawEquipStats: Required<VerifiedStats>;
   computedStats: Record<keyof VerifiedStats, StatBreakdownEntry>;
+  character: CharacterBaseInfo;
+  additionalDamage: AdditionalDamageInfo;
   unappliedStatNotes: string[];
+  growthMult: number;
+  growthLabels: string[];
+  jobCritAmpPct: number;
+  jobExpPartyMult: number;
+  jobGpPartyMult: number;
 } {
   const rawEquipStats = makeEmptyStats();
-  const equipMultEquipStats = makeEmptyStats();
   const equipMultByTarget = new Map<string, { factor: number; labels: string[] }>();
-  const itemStatMult: Partial<Record<keyof VerifiedStats, { factor: number; labels: string[] }>> = {};
+  const itemStatMult: Partial<Record<CombatStatKey, { factor: number; labels: string[] }>> = {};
   const flatSkillBonus = makeEmptyStats();
   const pctSkillAdd = makeEmptyStats();
   const totalMult = makeEmptyStats();
   for (const k of STAT_KEYS) totalMult[k] = 1;
 
-  const hasTalent: Partial<Record<keyof VerifiedStats, boolean>> = {};
-  const hasHalf: Partial<Record<keyof VerifiedStats, boolean>> = {};
+  const hasTalent: Partial<Record<CombatStatKey, boolean>> = {};
+  const hasIncompetent: Partial<Record<CombatStatKey, boolean>> = {};
+  const hasHalf: Partial<Record<CombatStatKey, boolean>> = {};
   const modifiersByStat = Object.fromEntries(
     STAT_KEYS.map((k) => [k, [] as StatModifierTag[]])
   ) as Record<keyof VerifiedStats, StatModifierTag[]>;
   const conversions: ParsedConversion[] = [];
   const unappliedStatNotes: string[] = [];
-  const critCapNotes: string[] = [];
+  const growthLabels: string[] = [];
+  let growthMult = 1;
+  let critCapBase = 40;
+  let critCapAdd = 0;
+  const critCapLabels: string[] = [];
+  let hitsDown = 0;
+  let hitsHalf = false;
+  let hitsBaseMult = 1;
+  let grapplePct = 0;
+  let grappleMult = 1;
+  const grappleLabels: string[] = [];
+  let additionalBase = 0;
+  let additionalSkillMult = 1;
+  const additionalLabels: string[] = [];
+  let shiftChange = false;
 
   const pushUniqueNote = (note: string) => {
     if (!unappliedStatNotes.includes(note)) unappliedStatNotes.push(note);
   };
+  const addEquipMult = (target: string, factor: number, label: string) => {
+    const cur = equipMultByTarget.get(target) ?? { factor: 1, labels: [] };
+    cur.factor *= factor;
+    cur.labels.push(label);
+    equipMultByTarget.set(target, cur);
+  };
 
-  // 1. Parse ALL stat-affecting modifiers strictly from deduplicated activeSkills
+  // 1. 重複除外後の有効スキルからステータス補正を解釈する
   for (const s of activeSkills) {
     const label = s.label.trim();
 
-    // [X倍]◯◯装備
-    const eqMultMatch = label.match(/^\[(\d+(?:\.\d+)?)倍\](.+)装備$/);
-    if (eqMultMatch) {
-      const mult = Number(eqMultMatch[1]);
-      const targetName = eqMultMatch[2];
-      if (targetName in EQUIP_MULT_TARGETS && Number.isFinite(mult)) {
-        const cur = equipMultByTarget.get(targetName) ?? { factor: 1, labels: [] };
-        cur.factor *= mult;
-        cur.labels.push(label);
-        equipMultByTarget.set(targetName, cur);
+    const growthMatch = label.match(/^\[成長(\d+(?:\.\d+)?)倍\]/);
+    if (growthMatch) {
+      const value = Number(growthMatch[1]);
+      if (Number.isFinite(value) && value > 0) {
+        growthMult *= value;
+        growthLabels.push(label);
       }
       continue;
     }
 
-    // [Lv倍]◯◯装備 (exact scaling varies; surface transparently without guessing)
+    const grapplePctMatch = label.match(/^\[\+(\d+(?:\.\d+)?)%\]格闘/);
+    if (grapplePctMatch) {
+      grapplePct += Number(grapplePctMatch[1]);
+      grappleLabels.push(label);
+      continue;
+    }
+    const grappleMultMatch = label.match(/^\[(\d+(?:\.\d+)?)倍\]格闘/);
+    if (grappleMultMatch) {
+      grappleMult *= Number(grappleMultMatch[1]);
+      grappleLabels.push(label);
+      continue;
+    }
+    const additionalBaseMatch = label.match(/^\[\+(\d+(?:\.\d+)?)\]追加ダメージ$/);
+    if (additionalBaseMatch) {
+      additionalBase += Number(additionalBaseMatch[1]);
+      additionalLabels.push(label);
+      continue;
+    }
+    const additionalMultMatch = label.match(/^\[(\d+(?:\.\d+)?)倍\]追加ダメージの威力$/);
+    if (additionalMultMatch) {
+      additionalSkillMult *= Number(additionalMultMatch[1]);
+      additionalLabels.push(label);
+      continue;
+    }
+    if (label === '[戦術]シフトチェンジ') {
+      shiftChange = true;
+      additionalLabels.push(label);
+      continue;
+    }
+
+    const eqMultMatch = label.match(/^\[(\d+(?:\.\d+)?)倍\](.+)装備$/);
+    if (eqMultMatch) {
+      const mult = Number(eqMultMatch[1]);
+      const targetName = eqMultMatch[2] ?? '';
+      if (targetName in EQUIP_MULT_TARGETS && Number.isFinite(mult)) {
+        addEquipMult(targetName, mult, label);
+      }
+      continue;
+    }
+
     const lvEqMultMatch = label.match(/^\[Lv倍\](.+)装備$/);
     if (lvEqMultMatch) {
       pushUniqueNote(`${label}（Lv依存倍率のため未加算）`);
       continue;
     }
 
-    // [X倍]アイテム魔法攻撃力 / アイテム魔法回復量 (tolerates replacement char in source data)
-    const itemMagMatch = label.match(/^\[(\d+(?:\.\d+)?)倍\]アイテム魔法攻.?力$/);
-    if (itemMagMatch) {
-      const mult = Number(itemMagMatch[1]);
-      if (Number.isFinite(mult)) {
-        const cur = itemStatMult.mag ?? { factor: 1, labels: [] };
-        cur.factor *= mult;
-        cur.labels.push('[×' + mult + ']アイテム魔法攻撃力');
-        itemStatMult.mag = cur;
-      }
-      continue;
-    }
-    const itemHealMatch = label.match(/^\[(\d+(?:\.\d+)?)倍\]アイテム魔法回復量$/);
-    if (itemHealMatch) {
-      const mult = Number(itemHealMatch[1]);
-      if (Number.isFinite(mult)) {
-        const cur = itemStatMult.heal ?? { factor: 1, labels: [] };
+    const itemMultMatch = label.match(/^\[(\d+(?:\.\d+)?)倍\]アイテム(.+)$/);
+    if (itemMultMatch) {
+      const mult = Number(itemMultMatch[1]);
+      const statKey = SKILL_STAT_NAME_MAP[(itemMultMatch[2] ?? '').trim()];
+      if (statKey && Number.isFinite(mult)) {
+        const cur = itemStatMult[statKey] ?? { factor: 1, labels: [] };
         cur.factor *= mult;
         cur.labels.push(label);
-        itemStatMult.heal = cur;
+        itemStatMult[statKey] = cur;
       }
       continue;
     }
 
-    // [+N]◯◯アップ
     const flatMatch = label.match(/^\[\+(\d+(?:\.\d+)?)\](.+)アップ$/);
     if (flatMatch) {
       const amount = Number(flatMatch[1]);
-      const statKey = SKILL_STAT_NAME_MAP[flatMatch[2]];
+      const statKey = SKILL_STAT_NAME_MAP[flatMatch[2] ?? ''];
       if (statKey && Number.isFinite(amount)) {
         flatSkillBonus[statKey] += amount;
         modifiersByStat[statKey].push({ kind: 'flatSkill', label, amount });
@@ -482,7 +960,16 @@ function computeAllStats(
       continue;
     }
 
-    // [+N%]最大HP上昇(%)
+    const hitsDownMatch = label.match(/^\[-(\d+(?:\.\d+)?)\]攻撃回数ダウン$/);
+    if (hitsDownMatch) {
+      const amount = Number(hitsDownMatch[1]);
+      if (Number.isFinite(amount)) {
+        hitsDown += amount;
+        modifiersByStat.hits.push({ kind: 'flatSkill', label, amount: -amount });
+      }
+      continue;
+    }
+
     const hpPctMatch = label.match(/^\[\+(\d+(?:\.\d+)?)%\]最大HP上昇(?:\(%\))?$/);
     if (hpPctMatch) {
       const pct = Number(hpPctMatch[1]);
@@ -493,76 +980,155 @@ function computeAllStats(
       continue;
     }
 
-    // [X倍]魔法攻撃力 (total stat multiplier)
-    const totalMagMultMatch = label.match(/^\[(\d+(?:\.\d+)?)倍\]魔法攻撃力$/);
-    if (totalMagMultMatch) {
-      const mult = Number(totalMagMultMatch[1]);
-      if (Number.isFinite(mult)) {
-        totalMult.mag *= mult;
-        modifiersByStat.mag.push({ kind: 'totalMult', label, amount: mult });
-      }
-      continue;
-    }
-
-    // [才能]◯◯
     const talentMatch = label.match(/^\[才能\](.+)$/);
     if (talentMatch) {
-      const statKey = SKILL_STAT_NAME_MAP[talentMatch[1]];
-      if (statKey) {
-        hasTalent[statKey] = true;
-      }
+      const statKey = SKILL_STAT_NAME_MAP[talentMatch[1] ?? ''];
+      if (statKey) hasTalent[statKey] = true;
       continue;
     }
 
-    // [半減]◯◯ / [無能]◯◯
-    const halfMatch = label.match(/^\[(?:半減|無能)\](.+)$/);
+    const incompetentMatch = label.match(/^\[無能\](.+)$/);
+    if (incompetentMatch) {
+      const statKey = SKILL_STAT_NAME_MAP[incompetentMatch[1] ?? ''];
+      if (statKey) hasIncompetent[statKey] = true;
+      continue;
+    }
+
+    const halfMatch = label.match(/^\[半減\](.+)$/);
     if (halfMatch) {
-      const statKey = SKILL_STAT_NAME_MAP[halfMatch[1]];
+      const statKey = SKILL_STAT_NAME_MAP[halfMatch[1] ?? ''];
       if (statKey) {
         hasHalf[statKey] = true;
+        if (statKey === 'hits') hitsHalf = true;
+        else totalMult[statKey] *= 0.5;
+        modifiersByStat[statKey].push({ kind: 'half', label, amount: 0.5 });
       }
       continue;
     }
 
-    // [N%]A→B conversion
+    const critCapMatch = label.match(/^\[最大(\d+(?:\.\d+)?)\]必殺率最大値$/);
+    if (critCapMatch) {
+      const cap = Number(critCapMatch[1]);
+      if (Number.isFinite(cap)) {
+        critCapBase = Math.max(critCapBase, cap);
+        critCapLabels.push(label);
+      }
+      continue;
+    }
+    const critCapAddMatch = label.match(/^\[最大\+(\d+(?:\.\d+)?)\]必殺率最大値上昇$/);
+    if (critCapAddMatch) {
+      const add = Number(critCapAddMatch[1]);
+      if (Number.isFinite(add)) {
+        critCapAdd += add;
+        critCapLabels.push(label);
+      }
+      continue;
+    }
+    const critCapDownMatch = label.match(/^\[最大-(\d+(?:\.\d+)?)\]必殺率最大値減少$/);
+    if (critCapDownMatch) {
+      const down = Number(critCapDownMatch[1]);
+      if (Number.isFinite(down)) {
+        critCapAdd -= down;
+        critCapLabels.push(label);
+      }
+      continue;
+    }
+    // 旧データの超レア「選ばれし」は [70%]必殺率 と略記されていたが、
+    // 実効果は [最大70]必殺率最大値。カスタム装備の旧表記も同じ上限として読む。
+    const critCapAliasMatch = label.match(/^\[(\d+(?:\.\d+)?)%\]必殺率$/);
+    if (critCapAliasMatch) {
+      const cap = Number(critCapAliasMatch[1]);
+      if (Number.isFinite(cap)) {
+        critCapBase = Math.max(critCapBase, cap);
+        critCapLabels.push(label);
+      }
+      continue;
+    }
+
     const pctConvMatch = label.match(/^\[(\d+(?:\.\d+)?)%\]([^→]+)→(.+)$/);
     if (pctConvMatch) {
       const pct = Number(pctConvMatch[1]);
-      const src = SKILL_STAT_NAME_MAP[pctConvMatch[2].trim()];
-      const target = SKILL_STAT_NAME_MAP[pctConvMatch[3].trim()];
+      const src = SKILL_STAT_NAME_MAP[(pctConvMatch[2] ?? '').trim()];
+      const target = SKILL_STAT_NAME_MAP[(pctConvMatch[3] ?? '').trim()];
       if (src && target && Number.isFinite(pct)) {
-        conversions.push({ kind: 'pct', src, target, factor: pct / 100, label });
+        conversions.push({ src, target, factor: pct / 100, label });
       }
       continue;
     }
 
-    // [xN]攻撃回数→B or [xN%]攻撃回数→B
     const hitsConvMatch = label.match(/^\[x(\d+(?:\.\d+)?)(%?)\]攻撃回数→(.+)$/);
     if (hitsConvMatch) {
       const factor = Number(hitsConvMatch[1]);
-      const target = SKILL_STAT_NAME_MAP[hitsConvMatch[3].trim()];
+      const target = SKILL_STAT_NAME_MAP[(hitsConvMatch[3] ?? '').trim()];
       if (target && Number.isFinite(factor)) {
-        conversions.push({ kind: 'hitsMult', src: 'hits', target, factor, label });
+        conversions.push({ src: 'hits', target, factor, label });
+        // [xN]攻撃回数→○○ は [半減]攻撃回数 と同じ効果も持つ（重複しても半減は1回）。
+        hitsHalf = true;
+        hasHalf.hits = true;
+        modifiersByStat.hits.push({ kind: 'half', label: `${label}（攻撃回数半減）`, amount: 0.5 });
       }
       continue;
     }
 
-    // Crit cap notes
-    if (/^\[最大[^\]]*\]必殺率最大値/.test(label)) {
-      critCapNotes.push(label);
-      modifiersByStat.critPct.push({ kind: 'cap', label });
+    // [X倍]能力値（全体倍率）。威力系（魔法威力・必殺威力等）は対象外
+    const totalMultMatch = label.match(/^\[(\d+(?:\.\d+)?)倍\](.+)$/);
+    if (totalMultMatch) {
+      const statKey = SKILL_STAT_NAME_MAP[(totalMultMatch[2] ?? '').trim()];
+      const mult = Number(totalMultMatch[1]);
+      if (statKey && Number.isFinite(mult)) {
+        // [2.0倍]攻撃回数は素の攻撃回数だけにかかり、装備・固定加算にはかからない。
+        if (statKey === 'hits') hitsBaseMult *= mult;
+        else totalMult[statKey] *= mult;
+        modifiersByStat[statKey].push({ kind: 'totalMult', label, amount: mult });
+      }
       continue;
     }
+
   }
 
-  // 2. Sum equipped items: rawEquipStats (unchanged base) and equipMultEquipStats (after [X倍]◯◯装備)
+  // 2. 職業スキル（現職・Lv到達分）
+  const jobEffects = collectJobSkillEffects(char.mainCls, char.level);
+  for (const em of jobEffects.equipMults) addEquipMult(em.target, em.factor, em.label);
+  conversions.push(...jobEffects.conversions);
+  for (const tm of jobEffects.totalMults) {
+    totalMult[tm.key] *= tm.factor;
+    modifiersByStat[tm.key].push({ kind: 'totalMult', label: tm.label, amount: tm.factor });
+  }
+
+  // 3. 装備合計。アイテム能力値の式は装備品ごとに適用する:
+  //    (本体+宝石改造) × 通常称号 × 超レア2倍 × 装備区分倍率 × アイテム能力値倍率 × 同一アイテム多数装備ペナルティ
+  //    基本能力値はどの倍率も受けない。必殺率は装備区分倍率とペナルティを受けず、
+  //    アイテム必殺率倍率はプラスなら×X・マイナスなら÷X（装備品ごとに判定）。
+  //    攻撃回数は全倍率適用後に装備品ごとに整数化する。
+  const equipTotal = makeEmptyStats();
   const equipMultUsedLabels = new Map<keyof VerifiedStats, Set<string>>();
-  for (const k of STAT_KEYS) equipMultUsedLabels.set(k, new Set<string>());
+  const itemMultUsedLabels = new Map<keyof VerifiedStats, Set<string>>();
+  const penaltyUsedLabels = new Map<keyof VerifiedStats, Set<string>>();
+  for (const k of STAT_KEYS) {
+    equipMultUsedLabels.set(k, new Set<string>());
+    itemMultUsedLabels.set(k, new Set<string>());
+    penaltyUsedLabels.set(k, new Set<string>());
+  }
+  const itemCounts = new Map<string, number>();
+  for (const entry of equipped) {
+    itemCounts.set(entry.itemId, (itemCounts.get(entry.itemId) ?? 0) + 1);
+  }
+  const sameItemPenalty = (count: number): number => {
+    if (count < 3) return 1;
+    if (count >= 12) return 0.01;
+    return (12 - count) / 10;
+  };
+  let hasAtkVaryingItem = false;
+  let itemAtkNet = 0;
 
   for (const entry of equipped) {
     const item = itemMap[entry.itemId];
     if (!item) continue;
     const entryStats = computeEntryStats(entry, itemMap);
+    const gem = entry.gemModId && !item.isGem ? itemMap[entry.gemModId] : null;
+    const combinedAtk = (item.stats.atk ?? 0) + (computeGemModContribution(gem).atk ?? 0);
+    if (combinedAtk !== 0) hasAtkVaryingItem = true;
+    itemAtkNet += combinedAtk;
 
     let itemCatMult = 1;
     const appliedLabels: string[] = [];
@@ -575,78 +1141,224 @@ function computeAllStats(
         appliedLabels.push(...multInfo.labels);
       }
     }
+    const count = itemCounts.get(entry.itemId) ?? 1;
+    const penalty = sameItemPenalty(count);
 
     for (const k of STAT_KEYS) {
       const val = entryStats[k];
       if (val === undefined) continue;
-      rawEquipStats[k] = Number((rawEquipStats[k] + val).toFixed(1));
-      const scaledVal = val > 0 && itemCatMult !== 1 ? val * itemCatMult : val;
-      equipMultEquipStats[k] += scaledVal;
-      if (val > 0 && appliedLabels.length > 0) {
-        const set = equipMultUsedLabels.get(k);
-        if (set) appliedLabels.forEach((lbl) => set.add(lbl));
+      rawEquipStats[k] += val;
+      if (BASE_STAT_KEYS.includes(k)) {
+        equipTotal[k] += val;
+        continue;
+      }
+      let scaled = val;
+      if (k !== 'critPct') scaled *= itemCatMult * penalty;
+      const multInfo = itemStatMult[k as CombatStatKey];
+      if (multInfo) {
+        scaled = k === 'critPct' && scaled < 0 ? scaled / multInfo.factor : scaled * multInfo.factor;
+      }
+      if (k === 'hits') scaled = roundItemHits(scaled);
+      equipTotal[k] += scaled;
+      if (val !== 0) {
+        if (k !== 'critPct' && appliedLabels.length > 0) {
+          appliedLabels.forEach((lbl) => equipMultUsedLabels.get(k)?.add(lbl));
+        }
+        if (multInfo) multInfo.labels.forEach((lbl) => itemMultUsedLabels.get(k)?.add(lbl));
+        if (k !== 'critPct' && penalty < 1) {
+          penaltyUsedLabels
+            .get(k)
+            ?.add(`同一アイテム${count}個装備ペナルティ×${penalty}`);
+        }
       }
     }
   }
-
-  // 3. Apply [X倍]アイテム魔法攻撃力 / [X倍]アイテム魔法回復量 to positive equipment stat totals
-  const equipTotal = makeEmptyStats();
-  for (const k of STAT_KEYS) {
+  for (const k of COMBAT_STAT_KEYS) {
+    for (const lbl of equipMultUsedLabels.get(k) ?? []) {
+      modifiersByStat[k].push({ kind: 'equipMult', label: lbl });
+    }
     const multInfo = itemStatMult[k];
-    const baseVal = equipMultEquipStats[k];
-    if (multInfo && baseVal > 0) {
-      equipTotal[k] = baseVal * multInfo.factor;
-      for (const lbl of multInfo.labels) {
-        modifiersByStat[k].push({ kind: 'itemMult', label: lbl, amount: multInfo.factor });
-      }
-    } else {
-      equipTotal[k] = baseVal;
+    for (const lbl of itemMultUsedLabels.get(k) ?? []) {
+      modifiersByStat[k].push({ kind: 'itemMult', label: lbl, amount: multInfo?.factor });
     }
-    const catLabels = equipMultUsedLabels.get(k);
-    if (catLabels && catLabels.size > 0) {
-      for (const lbl of catLabels) {
-        modifiersByStat[k].push({ kind: 'equipMult', label: lbl });
-      }
+    for (const lbl of penaltyUsedLabels.get(k) ?? []) {
+      modifiersByStat[k].push({ kind: 'info', label: lbl });
     }
   }
 
-  // 4. Optional naked base stats with [才能] (×1.5) / [無能][半減] (×0.5) (cancels to 1.0 if both)
-  const baseInput = makeEmptyStats();
-  const baseMult = makeEmptyStats();
-  const baseAdjusted = makeEmptyStats();
-  for (const k of STAT_KEYS) {
-    const rawBase = baseStats?.[k];
-    baseInput[k] = typeof rawBase === 'number' && Number.isFinite(rawBase) ? rawBase : 0;
+  // 格闘: 攻撃力が変動する装備が無ければ格闘スキルが発動し、
+  // 命中精度は合計×1.6。攻撃力変動装備同士で相殺して合計0の場合も命中×1.6だけは付く。
+  const grappleFactor = hasAtkVaryingItem ? 1 : (1 + grapplePct / 100) * grappleMult;
+  if (!hasAtkVaryingItem) {
+    for (const lbl of grappleLabels) {
+      modifiersByStat.atk.push({ kind: 'totalMult', label: lbl });
+    }
+  } else if (grappleLabels.length > 0) {
+    pushUniqueNote('格闘スキルは攻撃力が変動する装備があるため未発動');
+  }
+  if (itemAtkNet === 0) {
+    totalMult.hitPct *= 1.6;
+    modifiersByStat.hitPct.push({ kind: 'totalMult', label: '[格闘]命中精度×1.6', amount: 1.6 });
+  }
+
+  // 5. 基本能力値: 種族値 → Lv成長（種族値+10上限）→ 補正（個性その2・装備・宝石、±10上限）
+  const raceBaseRecord =
+    char.race.baseStats[char.sex] ??
+    char.race.baseStats.male ??
+    char.race.baseStats.female ??
+    char.race.baseStats.unknown ??
+    { str: 0, wis: 0, spr: 0, vit: 0, agi: 0, luk: 0 };
+  const personality2 = PERSONALITY2_MAP[char.personality2Id];
+  const raceBase = { ...raceBaseRecord };
+  const grownBase = {} as Record<BasicStatKey, number>;
+  const correctionRaw = {} as Record<BasicStatKey, number>;
+  const correction = {} as Record<BasicStatKey, number>;
+  const effectiveBase = {} as Record<BasicStatKey, number>;
+  const basicManual: Partial<Record<BasicStatKey, number>> = {};
+  for (const k of BASIC_KEYS) {
+    grownBase[k] = raceBase[k] + 10;
+    correctionRaw[k] = (personality2?.bonus[k] ?? 0) + equipTotal[k];
+    correction[k] = Math.max(-10, Math.min(10, correctionRaw[k]));
+    const manual = baseStats?.[k];
+    if (typeof manual === 'number' && Number.isFinite(manual) && manual > 0) {
+      basicManual[k] = manual;
+      effectiveBase[k] = manual;
+    } else {
+      effectiveBase[k] = grownBase[k] + correction[k];
+    }
+  }
+
+  // 6. 素の戦闘能力値の自動算出
+  const lvFactor = lvDependencyFactor(char.race.id, char.level);
+  const hitsLvFactor = hitsLvDependencyFactor(char.level);
+  const classCoefficients = char.mainCls?.coefficients ?? {};
+  const talentMultOf = (k: CombatStatKey): number => {
     const t = Boolean(hasTalent[k]);
-    const h = Boolean(hasHalf[k]);
-    if (t && h) {
-      baseMult[k] = 1;
-      modifiersByStat[k].push({ kind: 'info', label: '才能×半減（相殺 1.0倍）' });
-    } else if (t) {
-      baseMult[k] = 1.5;
-      modifiersByStat[k].push({ kind: 'talent', label: '[才能]素の能力×1.5', amount: 1.5 });
-    } else if (h) {
-      baseMult[k] = 0.5;
-      modifiersByStat[k].push({ kind: 'half', label: '[半減/無能]素の能力×0.5', amount: 0.5 });
-    } else {
-      baseMult[k] = 1;
+    const i = Boolean(hasIncompetent[k]);
+    if (k === 'hits') {
+      if (t && i) return 5 / 6;
+      if (t) return 5 / 4;
+      if (i) return 2 / 3;
+      return 1;
     }
-    baseAdjusted[k] = baseInput[k] * baseMult[k];
+    if (t && i) return 1;
+    if (t) return 1.5;
+    if (i) return 0.5;
+    return 1;
+  };
+
+  const basicFormulaValue = (k: CombatStatKey): number => {
+    const b = effectiveBase;
+    switch (k) {
+      case 'hp':
+      case 'def':
+        return b.vit;
+      case 'atk':
+        return b.str;
+      case 'hitPct':
+        return (b.str + b.agi) / 2;
+      case 'hits':
+        return agilityDependency(b.agi);
+      case 'critPct':
+        return Math.max(0, b.agi + b.luk * 2 - 45);
+      case 'eva':
+      case 'trap':
+        return (b.agi + b.luk) / 2;
+      case 'mag':
+        return b.wis;
+      case 'heal':
+      case 'mdef':
+        return b.spr;
+    }
+  };
+
+  const autoBase = makeEmptyStats();
+  const baseMultRecord = makeEmptyStats();
+  for (const k of COMBAT_STAT_KEYS) {
+    const cc = classCoefficients[k] ?? 1;
+    const talent = talentMultOf(k);
+    baseMultRecord[k] = talent;
+    const formula = basicFormulaValue(k);
+    let value: number;
+    if (k === 'hits') {
+      // Wiki実例（盗賊・敏捷20・Lv171=15回→Lv172=14回）に合わせ、
+      // 基本値 = 敏捷依存式 × Lv依存式 × 0.025 × 職業係数 × 才能/無能 × 0.5 とし、
+      // {基本値+0.1} + {基本値-0.3}（0.5切り捨て四捨五入・最低1）を素の値とする。
+      // [成長◯倍]は攻撃回数を増やさないため含めない。
+      const x = formula * hitsLvFactor * STAT_COEFFICIENTS.hits * cc * talent * 0.5;
+      value = Math.max(1, roundHalfDown(x + 0.1) + roundHalfDown(x - 0.3));
+    } else {
+      const grown = formula * (1 + lvFactor * STAT_COEFFICIENTS[k] * cc * growthMult);
+      // 最大HPの定数項はWiki式の+1では実機値より低くなる。実機2件
+      // （ピグミーチャムLv135・才能なし・成長なし=23623 /
+      //  アンデッドマンLv140・[才能]最大HP・成長合成1.716・[半減]最大HP=17070）
+      // の両方に一致する推定として、定数項を 5×成長合成×才能倍率 とする
+      // （才能/無能の外側でもう一度才能倍率がかかる形。Wiki本文では未確認）。
+      if (k === 'hp') value = (grown + 5 * growthMult * talent) * talent;
+      else if (k === 'hitPct') value = (grown + 50) * talent;
+      // 実機値との照合（2026-12-25）ではWiki式の結果に+50した値と一致したため、
+      // 才能/無能適用後の定数+50として扱う（Wiki本文では未確認）。
+      else if (k === 'trap') value = (grown + formula + cc * 50) * talent + 50;
+      else value = grown * talent;
+    }
+    autoBase[k] = value;
+    if (hasTalent[k] && hasIncompetent[k]) {
+      modifiersByStat[k].push({
+        kind: 'info',
+        label: k === 'hits' ? '[才能][無能]素の値×5/6' : '[才能][無能]素の値相殺',
+      });
+    } else if (hasTalent[k]) {
+      modifiersByStat[k].push({ kind: 'talent', label: `[才能]素の値×${k === 'hits' ? '5/4' : '1.5'}` });
+    } else if (hasIncompetent[k]) {
+      modifiersByStat[k].push({ kind: 'half', label: `[無能]素の値×${k === 'hits' ? '2/3' : '0.5'}` });
+    }
   }
 
-  // 5. Evaluate conversions in dependency order (heal -> mag -> combat -> hp)
+  // 7. 手入力上書き（空欄・0は自動値を使う）
+  const baseAdjusted = makeEmptyStats();
+  const manualBase: Partial<Record<CombatStatKey, number>> = {};
+  for (const k of COMBAT_STAT_KEYS) {
+    const manual = baseStats?.[k];
+    if (typeof manual === 'number' && Number.isFinite(manual) && manual > 0) {
+      manualBase[k] = manual;
+      baseAdjusted[k] = manual;
+    } else {
+      baseAdjusted[k] = autoBase[k];
+    }
+  }
+
+  // 8. 変換スキル（依存順: 攻撃回数 → 回復 → 魔攻 → 戦闘系 → HP）
   const convertBonus = makeEmptyStats();
-  const currentTotal = (k: keyof VerifiedStats): number => {
-    const pre = baseAdjusted[k] + equipTotal[k] + flatSkillBonus[k] + convertBonus[k];
-    return pre * totalMult[k] * (1 + pctSkillAdd[k] / 100);
+  const critCap = critCapBase + critCapAdd;
+  const currentTotal = (k: CombatStatKey): number => {
+    let total: number;
+    if (k === 'hits') {
+      // [2.0倍]攻撃回数は素の値だけ、[半減]/変換の副作用は固定加算まで含めて半減し、
+      // [-X]攻撃回数ダウンは半減後に引く。
+      const pre =
+        baseAdjusted.hits * hitsBaseMult + equipTotal.hits + flatSkillBonus.hits + convertBonus.hits;
+      total = Math.max(1, roundHalfDown((hitsHalf ? pre * 0.5 : pre) - hitsDown));
+    } else if (k === 'atk') {
+      // 格闘倍率は素の値・装備分・固定加算にかかり、変換由来の攻撃力にはかからない。
+      const pre =
+        (baseAdjusted.atk + equipTotal.atk + flatSkillBonus.atk) * grappleFactor + convertBonus.atk;
+      total = pre * totalMult.atk * (1 + pctSkillAdd.atk / 100);
+    } else {
+      const pre = baseAdjusted[k] + equipTotal[k] + flatSkillBonus[k] + convertBonus[k];
+      total = pre * totalMult[k] * (1 + pctSkillAdd[k] / 100);
+    }
+    // 必殺率上限は全体倍率・%上昇の適用後にかける（最終値が上限を超えない）。
+    if (k === 'critPct') total = Math.min(total, critCap);
+    return total;
   };
 
   conversions.sort(
     (a, b) => (CONVERSION_TARGET_ORDER[a.target] ?? 3) - (CONVERSION_TARGET_ORDER[b.target] ?? 3)
   );
-
   for (const conv of conversions) {
-    const srcVal = Math.max(0, currentTotal(conv.src));
+    const srcVal =
+      Math.max(0, currentTotal(conv.src)) +
+      (conv.src2 ? Math.max(0, currentTotal(conv.src2)) : 0);
     const added = srcVal * conv.factor;
     convertBonus[conv.target] += added;
     modifiersByStat[conv.target].push({
@@ -656,38 +1368,253 @@ function computeAllStats(
     });
   }
 
-  // 6. Build final StatBreakdownEntry map
-  const computedStats = {} as Record<keyof VerifiedStats, StatBreakdownEntry>;
-  for (const k of STAT_KEYS) {
-    const eqTot = roundStatValue(k, equipTotal[k]);
-    const eqRaw = roundStatValue(k, rawEquipStats[k]);
-    const eqMultBonus = roundStatValue(k, equipTotal[k] - rawEquipStats[k]);
-    const flat = roundStatValue(k, flatSkillBonus[k]);
-    const conv = roundStatValue(k, convertBonus[k]);
-    const baseAdj = roundStatValue(k, baseAdjusted[k]);
-    const finalVal = roundStatValue(k, currentTotal(k));
+  // 9. 最終値と条件付き職業スキル
+  const finalValue = makeEmptyStats();
+  for (const k of COMBAT_STAT_KEYS) finalValue[k] = currentTotal(k);
 
+  const mainLine = char.mainCls?.lineId;
+  const mainMaster = Boolean(char.mainCls?.isMaster);
+  if (mainLine === 'monk' && char.level >= 15) {
+    finalValue.atk = mainMaster ? 1 : finalValue.atk * 0.5;
+    modifiersByStat.atk.push({
+      kind: 'info',
+      label: `[${char.mainCls?.name}Lv15]不殺（攻撃力${mainMaster ? '1固定' : '半分'}）`,
+    });
+  }
+  if (mainLine === 'samurai' && char.level >= 15 && finalValue.hits <= 1) {
+    const factor = mainMaster ? 2.4 : 2.0;
+    finalValue.atk *= factor;
+    modifiersByStat.atk.push({
+      kind: 'totalMult',
+      label: `[${char.mainCls?.name}Lv15]一撃必殺（攻撃力×${factor}）`,
+      amount: factor,
+    });
+  }
+  if (mainLine === 'kensei' && char.level >= 30 && finalValue.hitPct > finalValue.atk * 2) {
+    const factor = mainMaster ? 2.4 : 2.0;
+    finalValue.hitPct *= factor;
+    modifiersByStat.hitPct.push({
+      kind: 'totalMult',
+      label: `[${char.mainCls?.name}Lv30]心眼（命中精度×${factor}）`,
+      amount: factor,
+    });
+  }
+
+  const additionalSourceStat = shiftChange ? 'agi' : 'str';
+  const additionalSourceValue = effectiveBase[additionalSourceStat];
+  const additionalFactor =
+    additionalSourceStat === 'agi'
+      ? additionalAgilityFactor(additionalSourceValue)
+      : additionalStrengthFactor(additionalSourceValue);
+  const homunculusAdditionalMult =
+    char.race.id === 'homunculus' && char.level >= 99 ? 1.3 : 1;
+  const additionalMultiplier =
+    (char.level + 40) *
+    additionalFactor *
+    additionalSkillMult *
+    jobEffects.additionalDamageMult *
+    homunculusAdditionalMult;
+  const additionalDamage: AdditionalDamageInfo = {
+    base: additionalBase,
+    multiplier: additionalMultiplier,
+    // 追加ダメージの最終値は切り捨てではなく四捨五入
+    // （実機照合: 51×12.96=660.96→661、33×29.4=970.2→970）。
+    final: Math.round(additionalBase * additionalMultiplier),
+    sourceStat: additionalSourceStat,
+    sourceValue: additionalSourceValue,
+    labels: [
+      ...additionalLabels,
+      ...(jobEffects.additionalDamageMult !== 1
+        ? [`[${char.mainCls?.name}Lv70]貫通（追加ダメージ×${jobEffects.additionalDamageMult}）`]
+        : []),
+      ...(homunculusAdditionalMult !== 1 ? ['[魔造Lv99]追加ダメージ×1.3'] : []),
+    ],
+  };
+
+  // 10. 内訳エントリ
+  const computedStats = {} as Record<keyof VerifiedStats, StatBreakdownEntry>;
+  for (const k of COMBAT_STAT_KEYS) {
     computedStats[k] = {
       key: k,
-      baseInput: baseInput[k],
-      baseMult: baseMult[k],
-      baseAdjusted: baseAdj,
-      equipRaw: eqRaw,
-      equipTotal: eqTot,
-      equipMultBonus: eqMultBonus,
-      flatSkillBonus: flat,
-      convertBonus: conv,
+      autoBase: autoBase[k],
+      manualBase: manualBase[k],
+      baseInput: baseAdjusted[k],
+      baseSource: manualBase[k] !== undefined ? 'manual' : 'auto',
+      baseMult: Number(baseMultRecord[k].toFixed(3)),
+      baseAdjusted: baseAdjusted[k],
+      basicFormulaValue: Number(basicFormulaValue(k).toFixed(1)),
+      statCoefficient: STAT_COEFFICIENTS[k],
+      classCoefficient: classCoefficients[k] ?? 1,
+      equipRaw: rawEquipStats[k],
+      equipTotal: equipTotal[k],
+      equipMultBonus: equipTotal[k] - rawEquipStats[k],
+      flatSkillBonus: flatSkillBonus[k],
+      convertBonus: convertBonus[k],
       pctSkillAdd: Number(pctSkillAdd[k].toFixed(1)),
-      totalMult: Number(totalMult[k].toFixed(2)),
-      final: finalVal,
+      totalMult: Number(
+        (k === 'atk'
+          ? totalMult[k] * grappleFactor
+          : k === 'hits'
+            ? hitsBaseMult * (hitsHalf ? 0.5 : 1)
+            : totalMult[k]
+        ).toFixed(4)
+      ),
+      final: k === 'hits' ? finalValue[k] : truncStatValue(finalValue[k]),
       modifiers: modifiersByStat[k],
       hasTalent: Boolean(hasTalent[k]),
-      hasHalf: Boolean(hasHalf[k]),
-      capNote: k === 'critPct' && critCapNotes.length > 0 ? critCapNotes.join(' / ') : undefined,
+      hasHalf: Boolean(hasHalf[k] || hasIncompetent[k] || (k === 'hits' && hitsHalf)),
+      capNote:
+        k === 'critPct'
+          ? `必殺率上限${critCap}%${critCapLabels.length > 0 ? `（${critCapLabels.join(' / ')}）` : '（標準）'}`
+          : undefined,
+    };
+  }
+  for (const k of BASIC_KEYS) {
+    const auto = grownBase[k] + correction[k];
+    computedStats[k] = {
+      key: k,
+      autoBase: auto,
+      manualBase: basicManual[k],
+      baseInput: effectiveBase[k],
+      baseSource: basicManual[k] !== undefined ? 'manual' : 'auto',
+      baseMult: 1,
+      baseAdjusted: effectiveBase[k],
+      equipRaw: rawEquipStats[k],
+      equipTotal: correction[k],
+      equipMultBonus: 0,
+      flatSkillBonus: 0,
+      convertBonus: 0,
+      pctSkillAdd: 0,
+      totalMult: 1,
+      final: effectiveBase[k],
+      modifiers: modifiersByStat[k],
+      hasTalent: false,
+      hasHalf: false,
     };
   }
 
-  return { rawEquipStats, computedStats, unappliedStatNotes };
+  const characterNotes: string[] = [
+    '基本能力値のLv成長は種族値+10の上限到達前提です。育成途中の実値と違う場合は「素の値」上書きで合わせてください。',
+  ];
+  if (char.race.id === 'homunculus') {
+    characterNotes.push(
+      '魔造生物は共通スキル・基本能力値ALL5・成長1.4倍で計算しています。核ごとの個別補正・スキルは未対応です。'
+    );
+    if (char.level >= 99) {
+      characterNotes.push('[魔造Lv99]完成体によりLv依存式1.2倍・装備枠はLv120相当で計算しています。');
+    }
+  }
+  if (char.race.id === 'humanoid') {
+    characterNotes.push('ヒューマノイドのLv上限はWiki未掲載のため99として扱っています。');
+  }
+
+  const character: CharacterBaseInfo = {
+    raceName: char.race.name,
+    sex: char.sex,
+    mainClassName: char.mainCls?.name ?? 'なし',
+    subClassName: char.subCls?.name ?? 'なし（未設定）',
+    level: char.level,
+    raceBase,
+    grownBase,
+    correction,
+    correctionRaw,
+    effectiveBase,
+    lvFactor: Number(lvFactor.toFixed(3)),
+    hitsLvFactor: Number(hitsLvFactor.toFixed(3)),
+    growthMult: Number(growthMult.toFixed(3)),
+    growthLabels,
+    classCoefficients,
+    jobSkillNotes: jobEffects.notes,
+    notes: characterNotes,
+  };
+
+  return {
+    rawEquipStats,
+    computedStats,
+    character,
+    additionalDamage,
+    unappliedStatNotes,
+    growthMult,
+    growthLabels,
+    jobCritAmpPct: jobEffects.critAmpPct,
+    jobExpPartyMult: jobEffects.expPartyMult,
+    jobGpPartyMult: jobEffects.gpPartyMult,
+  };
+}
+
+export interface AnalyzeOptions {
+  sex?: CharacterSex;
+  personality2Id?: string;
+}
+
+/** スキル値の取得（value未設定時はラベルの先頭数値から読む） */
+function skillNumericValue(occ: SkillOccurrence): number | undefined {
+  if (typeof occ.value === 'number' && Number.isFinite(occ.value)) return occ.value;
+  const m = occ.label.match(/^\[([+-]?\d+(?:\.\d+)?)/);
+  if (!m) return undefined;
+  const v = Number(m[1]);
+  return Number.isFinite(v) ? v : undefined;
+}
+
+/** 威力・付与系の加算%（[+N%]はN、[X倍]/[X]は(X-1)×100。例: [10.0]称号付与は+900%） */
+function skillAmpPct(occ: SkillOccurrence): number {
+  const v = skillNumericValue(occ);
+  if (v === undefined) return 0;
+  if (/^\[\+\d/.test(occ.label)) return v;
+  return Number(((v - 1) * 100).toFixed(1));
+}
+
+const SEX_LABELS: Record<CharacterSex, string> = {
+  male: '男性',
+  female: '女性',
+  unknown: '性別不明',
+};
+
+/**
+ * 装備メモの種族・性別専用制限に対する警告。
+ * ヒューマノイドとアンデッドマンは他種族の専用装備も装備できるが、
+ * 「アンデッドマン不可」の最強専用装備だけは装備できない。性別制限は例外なく受ける。
+ */
+export function getEquipmentRestrictionWarnings(
+  item: EquipmentItem,
+  race: RaceDef,
+  sex: CharacterSex
+): string[] {
+  const tokens = (item.note ?? '')
+    .split(/[※。]/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const exclusiveNames = tokens
+    .filter((t) => t.endsWith('専用'))
+    .map((t) => t.slice(0, -'専用'.length));
+  const warnings: string[] = [];
+
+  const requiredRace = Object.values(RACE_MAP).find((r) => exclusiveNames.includes(r.name));
+  if (requiredRace && requiredRace.id !== race.id) {
+    const canUseOtherRaceItem =
+      (race.id === 'undeadman' || race.id === 'humanoid') &&
+      !tokens.includes('アンデッドマン不可');
+    if (!canUseOtherRaceItem) {
+      warnings.push(
+        `装備制限: 「${item.name}」は${requiredRace.name}専用です（現在: ${race.name}）。`
+      );
+    }
+  }
+
+  const requiredSex: CharacterSex | undefined = exclusiveNames.includes('男性')
+    ? 'male'
+    : exclusiveNames.includes('女性')
+      ? 'female'
+      : exclusiveNames.includes('性別不明')
+        ? 'unknown'
+        : undefined;
+  if (requiredSex && requiredSex !== sex) {
+    warnings.push(
+      `装備制限: 「${item.name}」は${SEX_LABELS[requiredSex]}専用です（現在: ${SEX_LABELS[sex]}）。`
+    );
+  }
+
+  return warnings;
 }
 
 export function analyzeLoadout(
@@ -699,95 +1626,87 @@ export function analyzeLoadout(
   slotOffset: number,
   equipped: EquippedEntry[],
   itemMap: Record<string, EquipmentItem> = ITEM_MAP,
-  baseStats?: VerifiedStats
+  baseStats?: VerifiedStats,
+  options: AnalyzeOptions = {}
 ): PuzzleAnalysis {
-  const slotBreakdown = computeSlotBreakdown(
-    raceId,
-    mainClassId,
-    subClassId,
-    personalityId,
-    level,
-    slotOffset
-  );
+  const race = RACE_MAP[raceId] ?? RACE_MAP['human'];
+  // マスター職は現職と前職が同系統（同職転職）の時だけ成立する。
+  // 旧データの `*_master` 単独指定は通常職として扱い、前職も通常職に正規化する。
+  const mainCls = CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)];
+  const subCls = CLASS_MAP[normalizeClassId(subClassId)];
+  const personality = PERSONALITY_MAP[personalityId];
 
-  // Deduplicate immediately as occurrences are registered so every slot/source
-  // gets an exact active/disabled status and the first source is recorded.
-  const firstSeenByKey = new Map<string, string>();
-  const activeSkills: SkillOccurrence[] = [];
-  const duplicateSkills: SkillOccurrence[] = [];
+  // 1. 種族・現職・前職・個性・装備（超レア称号含む）のスキルを収集。
+  //    宝石改造のスキルは引き継がれないため対象外。
+  //    前職が現職と同系統（マスター職）の場合はパッシブを二重登録しない。
+  const characterSkillStatuses: PuzzleAnalysis['characterSkillStatuses'] = {
+    race: [],
+    mainClass: [],
+    subClass: [],
+    personality: [],
+  };
+  const entrySkillStatuses: Record<string, SkillOccurrence[]> = {};
+  const allOccurrences: SkillOccurrence[] = [];
 
-  const registerSkill = (skill: SkillEntry, sourceName: string): SkillOccurrence => {
-    const key = getCanonicalSkillKey(skill.label);
-    const firstSource = firstSeenByKey.get(key);
-    const isDuplicate = firstSource !== undefined;
-    const occ: SkillOccurrence = {
-      label: skill.label,
-      group: skill.group,
-      value: skill.value,
-      sourceName,
-      isDuplicate,
-      firstSourceName: firstSource,
-    };
-    if (isDuplicate) {
-      duplicateSkills.push(occ);
-    } else {
-      firstSeenByKey.set(key, sourceName);
-      activeSkills.push(occ);
+  const register = (
+    skills: SkillEntry[],
+    sourceName: string,
+    bucket: SkillOccurrence[]
+  ) => {
+    for (const s of skills) {
+      const occ: SkillOccurrence = {
+        label: s.label,
+        group: s.group,
+        value: s.value,
+        sourceName,
+        isDuplicate: false,
+      };
+      bucket.push(occ);
+      allOccurrences.push(occ);
     }
-    return occ;
   };
 
-  const race = RACE_MAP[raceId];
-  const raceOccs = race
-    ? race.skills.map((skill) => registerSkill(skill, `種族: ${race.name}`))
-    : [];
-
-  const mainCls = CLASS_MAP[mainClassId];
-  const mainClassOccs = mainCls
-    ? mainCls.skills.map((skill) => registerSkill(skill, `現職: ${mainCls.name}`))
-    : [];
-
-  const subCls =
-    subClassId && subClassId !== 'none' && subClassId !== mainClassId
-      ? CLASS_MAP[subClassId]
-      : undefined;
-  const subClassOccs = subCls
-    ? subCls.skills.map((skill) => registerSkill(skill, `前職: ${subCls.name}`))
-    : [];
-
-  const pers = PERSONALITY_MAP[personalityId];
-  const personalityOccs = pers
-    ? pers.skills.map((skill) => registerSkill(skill, `個性: ${pers.name}`))
-    : [];
-
-  const entrySkillStatuses: Record<string, SkillOccurrence[]> = {};
+  if (race) register(race.skills, `種族「${race.name}」`, characterSkillStatuses.race);
+  if (mainCls && mainCls.lineId !== 'none') {
+    register(mainCls.skills, `現職「${mainCls.name}」`, characterSkillStatuses.mainClass);
+  }
+  const subIsDistinct =
+    subCls &&
+    subCls.lineId !== 'none' &&
+    subCls.lineId !== mainCls?.lineId;
+  if (subIsDistinct && subCls) {
+    register(subCls.skills, `前職「${subCls.name}」`, characterSkillStatuses.subClass);
+  }
+  if (personality && personality.id !== 'none') {
+    register(personality.skills, `個性「${personality.name}」`, characterSkillStatuses.personality);
+  }
 
   for (const entry of equipped) {
     const item = itemMap[entry.itemId];
+    const bucket: SkillOccurrence[] = [];
+    entrySkillStatuses[entry.instanceId] = bucket;
     if (!item) continue;
-    const label = getEntryDisplayName(entry, itemMap);
-    const slotOccs: SkillOccurrence[] = [];
-    for (const skill of item.skills) {
-      slotOccs.push(registerSkill(skill, label));
-    }
-    if (entry.superRareId) {
-      const sr = SUPER_RARE_MAP[entry.superRareId];
-      if (sr) {
-        for (const skill of sr.skills) {
-          slotOccs.push(registerSkill(skill, `${label}（超レア「${sr.name}」）`));
-        }
-      }
-    }
-    entrySkillStatuses[entry.instanceId] = slotOccs;
+    const sr = entry.superRareId ? SUPER_RARE_MAP[entry.superRareId] : undefined;
+    if (sr) register(sr.skills, `超レア「${sr.name}」${item.name}`, bucket);
+    register(item.skills, item.name, bucket);
   }
 
-  const { rawEquipStats: stats, computedStats, unappliedStatNotes } = computeAllStats(
-    equipped,
-    itemMap,
-    activeSkills,
-    baseStats
-  );
+  // 2. 重複無効化: 同名（正規化キー一致）スキルは先に登録された1件のみ有効
+  const firstByKey = new Map<string, SkillOccurrence>();
+  for (const occ of allOccurrences) {
+    const key = getCanonicalSkillKey(occ.label);
+    const first = firstByKey.get(key);
+    if (first) {
+      occ.isDuplicate = true;
+      occ.firstSourceName = first.sourceName;
+    } else {
+      firstByKey.set(key, occ);
+    }
+  }
+  const activeSkills = allOccurrences.filter((o) => !o.isDuplicate);
+  const duplicateSkills = allOccurrences.filter((o) => o.isDuplicate);
 
+  // 3. 有効スキルの集計
   let physCutPct = 0;
   let atkAmpPct = 0;
   let magAmpPct = 0;
@@ -798,98 +1717,186 @@ export function analyzeLoadout(
   let titleAddPct = 0;
   let expAddPct = 0;
   let expMultFactor = 1;
+  let gpAddPct = 0;
   let gpMultFactor = 1;
   const growthValues: number[] = [];
-  const armorCutTiers = new Set<number>();
 
-  // Aggregate ONLY from activeSkills (duplicates are completely excluded)
   for (const s of activeSkills) {
+    const v = skillNumericValue(s);
+    // 一部装備はラベルが正しくても group が 'other' のままのため、
+    // 取得GP+とブレス強化はラベル自体を正として集計する（二重計上防止のため continue）。
+    const gpAddMatch = s.label.match(/^\[\+(\d+(?:\.\d+)?)%\]取得GP\+$/);
+    if (gpAddMatch) {
+      gpAddPct += Number(gpAddMatch[1]);
+      continue;
+    }
+    const breathAmpMatch = s.label.match(/^\[(\d+(?:\.\d+)?)倍\]ブレス強化$/);
+    if (breathAmpMatch) {
+      breathAmpPct += Number(((Number(breathAmpMatch[1]) - 1) * 100).toFixed(1));
+      continue;
+    }
     switch (s.group) {
       case 'physCut':
-        if (s.value) {
-          physCutPct += s.value;
-          armorCutTiers.add(s.value);
-        }
+        // 装備データのvalueは負数（-3〜-13）、超レアは正数。軽減率として絶対値で集計
+        if (v !== undefined) physCutPct += Math.abs(v);
         break;
       case 'atkAmp':
-        if (s.value) atkAmpPct += s.value;
+        atkAmpPct += skillAmpPct(s);
         break;
       case 'magAmp':
-        if (s.value) magAmpPct += s.value;
+        magAmpPct += skillAmpPct(s);
         break;
       case 'critAmp':
-        if (s.value) critAmpPct += s.value;
+        critAmpPct += skillAmpPct(s);
         break;
       case 'breathAmp':
-        if (s.value) breathAmpPct += s.value;
+        breathAmpPct += skillAmpPct(s);
         break;
       case 'lootAdd':
-        if (s.value) lootAddPct += s.value;
+        if (v !== undefined) lootAddPct += v;
         break;
       case 'lootMult':
-        if (s.value) lootMultFactor *= s.value;
+        if (v !== undefined && v > 0) lootMultFactor *= v;
         break;
       case 'titleAdd':
-        if (s.value) titleAddPct += s.value;
+        titleAddPct += skillAmpPct(s);
         break;
       case 'expAdd':
-        if (s.value) expAddPct += s.value;
+        if (v !== undefined) expAddPct += v;
         break;
       case 'expMult':
-        if (s.value) expMultFactor *= s.value;
+        if (v !== undefined && v > 0) expMultFactor *= v;
+        break;
+      case 'gpAdd':
+        if (v !== undefined) gpAddPct += v;
         break;
       case 'gpMult':
-        if (s.value) gpMultFactor *= s.value;
+        if (v !== undefined && v > 0) gpMultFactor *= v;
         break;
-      case 'growth':
-        if (s.value) growthValues.push(s.value);
+      case 'growth': {
+        const m = s.label.match(/^\[成長(\d+(?:\.\d+)?)倍\]/);
+        const gv = m ? Number(m[1]) : v;
+        if (gv !== undefined && Number.isFinite(gv) && gv > 0) growthValues.push(gv);
         break;
+      }
       default:
         break;
     }
   }
 
+  // 4. スロット枠とステータス計算
+  const slotBreakdown = computeSlotBreakdown(
+    raceId,
+    mainClassId,
+    subClassId,
+    personalityId,
+    level,
+    slotOffset
+  );
+  const sex: CharacterSex =
+    options.sex && race && race.sexes.includes(options.sex)
+      ? options.sex
+      : race?.sexes[0] ?? 'male';
+  const fallbackRace: RaceDef = {
+    id: 'human',
+    name: '人間',
+    maxLv: 200,
+    slotBonus: 0,
+    baseStats: { male: { str: 7, wis: 7, spr: 8, vit: 7, agi: 7, luk: 7 } },
+    sexes: ['male', 'female'],
+    skills: [],
+    note: '',
+  };
+  const computed = computeAllStats(equipped, itemMap, activeSkills, baseStats, {
+    race: race ?? fallbackRace,
+    sex,
+    mainCls,
+    // 前職名の表示用に同系統（マスター職）でも渡す。パッシブ登録は上で除外済み。
+    subCls: subCls && subCls.lineId !== 'none' ? subCls : undefined,
+    level,
+    personality2Id: options.personality2Id ?? 'none',
+  });
+
+  // 職業スキル由来のパーティ倍率（人徳/修行・栄華/搾取）は高い方のみ合流
+  expMultFactor *= computed.jobExpPartyMult;
+  gpMultFactor *= computed.jobGpPartyMult;
+  // 侍Lv70「剣豪」の必殺威力（通常+20% / マスター+30%）
+  critAmpPct += computed.jobCritAmpPct;
+
+  const stats = makeEmptyStats();
+  for (const k of STAT_KEYS) stats[k] = computed.computedStats[k].final;
+
+  const armorCutTiers = ARMOR_CUT_TIERS.filter((t) => physCutPct >= t.value).map(
+    (t) => t.value
+  );
+
+  // 5. 警告
   const warnings: string[] = [];
   if (equipped.length > slotBreakdown.total) {
-    warnings.push(`装備枠上限を超えています（${equipped.length} / ${slotBreakdown.total}枠）`);
+    warnings.push(
+      `装備枠オーバー: ${equipped.length}枠使用 / 上限${slotBreakdown.total}枠（超過${equipped.length - slotBreakdown.total}枠）`
+    );
   }
-  if (duplicateSkills.length > 0) {
-    warnings.push(`同名スキル${duplicateSkills.length}件を重複無効化しています（初回1件のみ適用）`);
+  if (race && level > race.maxLv) {
+    warnings.push(`${race.name}のLv上限は${race.maxLv}です（現在Lv${level}）。`);
   }
-  if (stats.hits < 0) {
-    warnings.push(`装備による攻撃回数補正がマイナス（${stats.hits}）です`);
+  if (race?.id === 'cyborg' && mainCls && mainCls.lineId !== 'none' && mainCls.lineId !== 'warrior') {
+    warnings.push(
+      `サイボーグの常在戦場: 現職が戦士以外の場合は装備性能が25%減します（現在: ${mainCls.name}）。この減衰はステータス計算へ未反映です。`
+    );
   }
-  const hasJyouzai = equipped.some((e) => e.itemId === 'ot_jyouzai');
-  if (hasJyouzai && raceId !== 'cyborg') {
-    warnings.push('「常在戦場」はサイボーグ専用装備です');
+  for (const entry of equipped) {
+    const item = itemMap[entry.itemId];
+    if (!item) continue;
+    warnings.push(
+      ...getEquipmentRestrictionWarnings(item, race ?? fallbackRace, sex)
+    );
+  }
+  const equippedCounts = new Map<string, number>();
+  for (const entry of equipped) {
+    equippedCounts.set(entry.itemId, (equippedCounts.get(entry.itemId) ?? 0) + 1);
+  }
+  for (const [itemId, count] of equippedCounts) {
+    if (count >= 3) {
+      const itemName = itemMap[itemId]?.name ?? itemId;
+      const penalty = count >= 12 ? 0.01 : (12 - count) / 10;
+      warnings.push(
+        `同一アイテム多数装備ペナルティ: 「${itemName}」${count}個装備のため全ての性能が${Math.round(penalty * 100)}%になっています。`
+      );
+    }
+  }
+  const missingItems = equipped.filter((e) => !itemMap[e.itemId]).length;
+  if (missingItems > 0) {
+    warnings.push(
+      `保存データ内の装備${missingItems}件が現在のカタログに無いため、表示と計算から除外しています。`
+    );
   }
 
   return {
     stats,
-    computedStats,
-    unappliedStatNotes,
-    physCutPct,
-    atkAmpPct,
-    magAmpPct,
-    critAmpPct,
-    breathAmpPct,
-    lootAddPct,
-    lootMultFactor: Number(lootMultFactor.toFixed(2)),
-    titleAddPct,
-    expAddPct,
-    expMultFactor: Number(expMultFactor.toFixed(2)),
-    gpMultFactor: Number(gpMultFactor.toFixed(2)),
+    computedStats: computed.computedStats,
+    additionalDamage: computed.additionalDamage,
+    character: computed.character,
+    unappliedStatNotes: computed.unappliedStatNotes,
+    physCutPct: Number(physCutPct.toFixed(1)),
+    atkAmpPct: Number(atkAmpPct.toFixed(1)),
+    magAmpPct: Number(magAmpPct.toFixed(1)),
+    critAmpPct: Number(critAmpPct.toFixed(1)),
+    breathAmpPct: Number(breathAmpPct.toFixed(1)),
+    lootAddPct: Number(lootAddPct.toFixed(1)),
+    lootMultFactor: Number(lootMultFactor.toFixed(3)),
+    titleAddPct: Number(titleAddPct.toFixed(1)),
+    expAddPct: Number(expAddPct.toFixed(1)),
+    expMultFactor: Number(expMultFactor.toFixed(3)),
+    gpAddPct: Number(gpAddPct.toFixed(1)),
+    gpMultFactor: Number(gpMultFactor.toFixed(3)),
     growthValues,
-    armorCutTiers: Array.from(armorCutTiers).sort((a, b) => a - b),
+    growthMult: Number(computed.growthMult.toFixed(3)),
+    armorCutTiers,
     activeSkills,
     duplicateSkills,
     entrySkillStatuses,
-    characterSkillStatuses: {
-      race: raceOccs,
-      mainClass: mainClassOccs,
-      subClass: subClassOccs,
-      personality: personalityOccs,
-    },
+    characterSkillStatuses,
     warnings,
     usedSlots: equipped.length,
     slotBreakdown,

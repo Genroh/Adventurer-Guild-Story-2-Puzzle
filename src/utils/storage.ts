@@ -1,4 +1,9 @@
-import type { ItemRegistryData, SavedBuild, VerifiedStats } from '../types';
+import { normalizeClassId } from '../data/characters';
+import type { CharacterSex, ItemRegistryData, SavedBuild, VerifiedStats } from '../types';
+
+// Persistence for the standalone app: the in-progress draft, saved builds
+// and item overrides / custom items live in localStorage under the same
+// keys the original app used, so existing browser data keeps loading.
 
 const BUILDS_KEY = 'bokugiru2_planner_builds_v3';
 const DRAFT_KEY = 'bokugiru2_planner_draft_v3';
@@ -6,70 +11,158 @@ const ITEM_REGISTRY_KEY = 'bokugiru2_item_registry_v1';
 
 export interface ActiveDraft {
   raceId: string;
+  /** 性別（旧データには無い） */
+  sex?: CharacterSex;
+  /** 個性その2（旧データには無い） */
+  personality2Id?: string;
   mainClassId: string;
   subClassId: string;
   personalityId: string;
   level: number;
   slotOffset: number;
+  /** 素の基礎能力値（旧データには無いので任意） */
   baseStats?: VerifiedStats;
   equipped: SavedBuild['equipped'];
 }
 
-export function loadSavedBuilds(): SavedBuild[] {
-  try {
-    const raw = localStorage.getItem(BUILDS_KEY);
-    if (!raw) return [];
-    return JSON.parse(raw) as SavedBuild[];
-  } catch {
-    return [];
+/** Keep only finite numeric stat values; anything else becomes empty. */
+export function sanitizeBaseStats(raw: unknown): VerifiedStats {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value === 'number' && Number.isFinite(value)) out[key] = value;
   }
+  return out as VerifiedStats;
 }
 
-export function saveBuildList(builds: SavedBuild[]) {
+function parseJson(raw: string | null): unknown {
+  if (!raw) return null;
   try {
-    localStorage.setItem(BUILDS_KEY, JSON.stringify(builds));
-  } catch {
-    // ignore
-  }
-}
-
-export function loadActiveDraft(): ActiveDraft | null {
-  try {
-    const raw = localStorage.getItem(DRAFT_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as ActiveDraft;
+    return JSON.parse(raw) as unknown;
   } catch {
     return null;
   }
 }
 
-export function saveActiveDraft(draft: ActiveDraft) {
+export function sanitizeDraft(raw: unknown): ActiveDraft | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const d = raw as Partial<ActiveDraft>;
+  if (
+    typeof d.raceId !== 'string' ||
+    typeof d.mainClassId !== 'string' ||
+    typeof d.subClassId !== 'string' ||
+    typeof d.personalityId !== 'string' ||
+    typeof d.level !== 'number' ||
+    typeof d.slotOffset !== 'number' ||
+    !Array.isArray(d.equipped)
+  ) {
+    return null;
+  }
+  return {
+    raceId: d.raceId,
+    sex: d.sex === 'male' || d.sex === 'female' || d.sex === 'unknown' ? d.sex : undefined,
+    personality2Id: typeof d.personality2Id === 'string' ? d.personality2Id : undefined,
+    // マスター職は現職・前職が同系統の時に導出するため、旧 `*_master` は系統IDへ戻す。
+    mainClassId: normalizeClassId(d.mainClassId),
+    subClassId: normalizeClassId(d.subClassId),
+    personalityId: d.personalityId,
+    level: d.level,
+    slotOffset: d.slotOffset,
+    baseStats: sanitizeBaseStats(d.baseStats),
+    equipped: d.equipped.filter(
+      (e) => e && typeof e === 'object' && typeof e.itemId === 'string'
+    ),
+  };
+}
+
+export function sanitizeBuilds(raw: unknown): SavedBuild[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (b): b is SavedBuild =>
+        Boolean(b) &&
+        typeof b === 'object' &&
+        typeof (b as SavedBuild).id === 'string' &&
+        typeof (b as SavedBuild).name === 'string' &&
+        Array.isArray((b as SavedBuild).equipped)
+    )
+    .map((b) => ({
+      ...b,
+      // マスター職は現職・前職が同系統の時に導出するため、旧 `*_master` は系統IDへ戻す。
+      mainClassId: typeof b.mainClassId === 'string' ? normalizeClassId(b.mainClassId) : b.mainClassId,
+      subClassId: typeof b.subClassId === 'string' ? normalizeClassId(b.subClassId) : b.subClassId,
+      sex: b.sex === 'male' || b.sex === 'female' || b.sex === 'unknown' ? b.sex : undefined,
+      personality2Id: typeof b.personality2Id === 'string' ? b.personality2Id : undefined,
+      baseStats: sanitizeBaseStats(b.baseStats),
+    }));
+}
+
+export function sanitizeRegistry(raw: unknown): ItemRegistryData {
+  if (!raw || typeof raw !== 'object') return { overrides: {}, customItems: [] };
+  const parsed = raw as Partial<ItemRegistryData>;
+  return {
+    overrides:
+      parsed.overrides && typeof parsed.overrides === 'object' ? parsed.overrides : {},
+    customItems: Array.isArray(parsed.customItems) ? parsed.customItems : [],
+  };
+}
+
+/** Parse a JSON document (e.g. an imported registry/builds payload). */
+export function parseDraftDocument(raw: string | null): ActiveDraft | null {
+  return sanitizeDraft(parseJson(raw));
+}
+
+export function parseBuildsDocument(raw: string | null): SavedBuild[] {
+  return sanitizeBuilds(parseJson(raw));
+}
+
+export function parseRegistryDocument(raw: string | null): ItemRegistryData {
+  return sanitizeRegistry(parseJson(raw));
+}
+
+// --- localStorage load / save ---
+
+export function loadSavedBuilds(): SavedBuild[] {
   try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    return sanitizeBuilds(parseJson(localStorage.getItem(BUILDS_KEY)));
   } catch {
-    // ignore
+    return [];
+  }
+}
+
+export function loadActiveDraft(): ActiveDraft | null {
+  try {
+    return sanitizeDraft(parseJson(localStorage.getItem(DRAFT_KEY)));
+  } catch {
+    return null;
   }
 }
 
 export function loadItemRegistry(): ItemRegistryData {
   try {
-    const raw = localStorage.getItem(ITEM_REGISTRY_KEY);
-    if (!raw) return { overrides: {}, customItems: [] };
-    const parsed = JSON.parse(raw) as Partial<ItemRegistryData>;
-    return {
-      overrides:
-        parsed.overrides && typeof parsed.overrides === 'object' ? parsed.overrides : {},
-      customItems: Array.isArray(parsed.customItems) ? parsed.customItems : [],
-    };
+    return sanitizeRegistry(parseJson(localStorage.getItem(ITEM_REGISTRY_KEY)));
   } catch {
     return { overrides: {}, customItems: [] };
   }
 }
 
-export function saveItemRegistry(data: ItemRegistryData) {
+function writeJson(key: string, value: unknown): boolean {
   try {
-    localStorage.setItem(ITEM_REGISTRY_KEY, JSON.stringify(data));
+    localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    // ignore
+    return false;
   }
+}
+
+export function saveSavedBuilds(builds: SavedBuild[]): boolean {
+  return writeJson(BUILDS_KEY, builds);
+}
+
+export function saveActiveDraft(draft: ActiveDraft): boolean {
+  return writeJson(DRAFT_KEY, draft);
+}
+
+export function saveItemRegistry(registry: ItemRegistryData): boolean {
+  return writeJson(ITEM_REGISTRY_KEY, registry);
 }
