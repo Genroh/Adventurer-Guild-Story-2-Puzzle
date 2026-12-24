@@ -31,6 +31,7 @@ import {
   isMasterPair,
   normalizeClassId,
 } from '../data/catalog';
+import { NPCS, resolveNpc } from '../data/npcs';
 import type {
   CharacterSex,
   EquipmentItem,
@@ -83,6 +84,8 @@ const CLASS_PORTRAITS: Record<string, string> = {
 };
 
 interface BuilderViewProps {
+  npcId: string | null;
+  npcFormId: string | null;
   raceId: string;
   sex: CharacterSex;
   personality2Id: string;
@@ -96,6 +99,8 @@ interface BuilderViewProps {
   savedBuilds: SavedBuild[];
   editingBuildId: string | null;
   onUpdateDraft: (patch: {
+    npcId?: string | null;
+    npcFormId?: string | null;
     raceId?: string;
     sex?: CharacterSex;
     personality2Id?: string;
@@ -147,6 +152,8 @@ let uid = 1;
 const makeUid = () => `ld_${Date.now()}_${++uid}`;
 
 export function BuilderView({
+  npcId,
+  npcFormId,
   raceId,
   sex,
   personality2Id,
@@ -212,6 +219,8 @@ export function BuilderView({
     skills: [],
     note: '',
   };
+  const npcResolved = resolveNpc(npcId, npcFormId);
+  const maxLevel = npcResolved ? npcResolved.form.maxLv : currentRace.maxLv;
   const currentPersonality2 = PERSONALITY2_MAP[personality2Id] ?? PERSONALITIES2[0];
   const currentPersonality = PERSONALITY_MAP[personalityId] ?? PERSONALITIES[0] ?? {
     id: 'none',
@@ -233,9 +242,9 @@ export function BuilderView({
         equipped,
         itemMap,
         baseStats,
-        { sex, personality2Id }
+        { sex, personality2Id, npcId, npcFormId }
       ),
-    [raceId, sex, personality2Id, mainClassId, subClassId, personalityId, level, slotOffset, equipped, itemMap, baseStats]
+    [npcId, npcFormId, raceId, sex, personality2Id, mainClassId, subClassId, personalityId, level, slotOffset, equipped, itemMap, baseStats]
   );
 
   const maxSlots = analysis.slotBreakdown.total;
@@ -296,6 +305,8 @@ export function BuilderView({
 
   function handleApplyTemplate(tpl: LoadoutTemplate) {
     onUpdateDraft({
+      npcId: null,
+      npcFormId: null,
       raceId: tpl.raceId,
       sex: tpl.sex ?? 'male',
       personality2Id: tpl.personality2Id ?? 'none',
@@ -316,10 +327,14 @@ export function BuilderView({
     const name =
       buildName.trim() ||
       updating?.name ||
-      `${CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name ?? '構成'}（${equipped.length}枠）`;
+      (npcResolved
+        ? `${npcResolved.npc.name} ${CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name ?? ''} Lv${level}`
+        : `${CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name ?? '構成'}（${equipped.length}枠）`);
     const record: SavedBuild = {
       id: updating?.id ?? makeUid(),
       name,
+      npcId,
+      npcFormId,
       raceId,
       sex,
       personality2Id,
@@ -349,6 +364,8 @@ export function BuilderView({
 
   function handleLoadBuild(b: SavedBuild) {
     onUpdateDraft({
+      npcId: b.npcId ?? null,
+      npcFormId: b.npcFormId ?? null,
       raceId: b.raceId,
       sex: b.sex ?? 'male',
       personality2Id: b.personality2Id ?? 'none',
@@ -365,6 +382,51 @@ export function BuilderView({
     setNotice(`「${b.name}」を読み込みました`);
   }
 
+  function handleSelectNpc(nextNpcId: string) {
+    const resolved = resolveNpc(nextNpcId, null);
+    if (!resolved) return;
+    const { npc, form } = resolved;
+    onUpdateDraft({
+      npcId: npc.id,
+      npcFormId: form.id,
+      raceId: form.raceId,
+      sex: form.sex,
+      mainClassId: form.mainClassId,
+      subClassId: form.subClassId,
+      personalityId: 'none',
+      personality2Id: 'none',
+      level: Math.min(Math.max(level, 1), form.maxLv),
+      editingBuildId: null,
+    });
+    playSuperRareSound();
+    setNotice(
+      `固有NPC「${npc.name}」（${form.label}）に切り替えました。固有装備は固定枠で、通常装備は残り枠で編成できます`
+    );
+  }
+
+  function handleSelectNpcForm(nextFormId: string) {
+    if (!npcResolved) return;
+    const resolved = resolveNpc(npcResolved.npc.id, nextFormId);
+    if (!resolved) return;
+    const { form } = resolved;
+    onUpdateDraft({
+      npcFormId: form.id,
+      raceId: form.raceId,
+      sex: form.sex,
+      mainClassId: form.mainClassId,
+      subClassId: form.subClassId,
+      level: Math.min(Math.max(level, 1), form.maxLv),
+    });
+    playTitleSound();
+    setNotice(`形態を「${form.label}」に切り替えました`);
+  }
+
+  function handleSelectNormal() {
+    onUpdateDraft({ npcId: null, npcFormId: null, editingBuildId: null });
+    playTitleSound();
+    setNotice('通常キャラに戻しました（種族・職業・装備はそのままです）');
+  }
+
   async function handleCopySummary() {
     const sb = analysis.slotBreakdown;
     const cs = analysis.computedStats;
@@ -377,7 +439,9 @@ export function BuilderView({
       .filter(Boolean)
       .join(' ');
     const lines = [
-      `【${currentRace.name}${currentRace.sexes.length > 1 ? `（${sex === 'female' ? '女性' : '男性'}）` : ''} Lv${level} / 現職:${CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name} / 前職:${CLASS_MAP[normalizeClassId(subClassId)]?.name} / 個性:${currentPersonality.name}${currentPersonality2 && currentPersonality2.id !== 'none' ? ` / 個性その2:${currentPersonality2.name}` : ''}】`,
+      npcResolved
+        ? `【固有NPC ${npcResolved.npc.name}（${npcResolved.form.label}） ${currentRace.name} Lv${level}/${npcResolved.form.maxLv} / 現職:${CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name} / 前職:${CLASS_MAP[normalizeClassId(subClassId)]?.name}】`
+        : `【${currentRace.name}${currentRace.sexes.length > 1 ? `（${sex === 'female' ? '女性' : '男性'}）` : ''} Lv${level} / 現職:${CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name} / 前職:${CLASS_MAP[normalizeClassId(subClassId)]?.name} / 個性:${currentPersonality.name}${currentPersonality2 && currentPersonality2.id !== 'none' ? ` / 個性その2:${currentPersonality2.name}` : ''}】`,
       `枠数: ${equipped.length}/${sb.total}（Lv枠${sb.normalLevelSlots}${sb.hasSlotTalent ? `+才能+${sb.talentBonus}` : ''}+種族${sb.raceBonus}+現職${sb.mainClassBonus}+前職${sb.subClassBonus}+個性${sb.personalityBonus}${sb.manualOffset !== 0 ? `+補正${sb.manualOffset}` : ''}）`,
       ...(statLine ? [`ステータス計算: ${statLine}`] : []),
       `追加ダメージ: ${analysis.additionalDamage.final} (+${analysis.additionalDamage.base} x ${analysis.additionalDamage.multiplier.toFixed(1)}倍)`,
@@ -387,6 +451,9 @@ export function BuilderView({
       ...(analysis.duplicateSkills.length > 0
         ? [`重複無効(${analysis.duplicateSkills.length}件): ${analysis.duplicateSkills.map((d) => d.label).join(', ')}`]
         : ['重複スキルなし']),
+      ...(npcResolved
+        ? ['--- 固有装備（固定枠） ---', ...npcResolved.form.fixedItems.map((f) => `・${f.name}`)]
+        : []),
       '--- 装備 ---',
       ...equipped.map((e, i) => `${i + 1}. ${getEntryDisplayName(e, itemMap)}`),
     ];
@@ -455,6 +522,82 @@ export function BuilderView({
           </div>
         </div>
 
+        {/* 通常キャラ / 固有NPC 切り替え */}
+        <div className="mb-3.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div
+            role="group"
+            aria-label="キャラ種別"
+            className="inline-flex overflow-hidden rounded-md border border-white/15"
+          >
+            <button
+              type="button"
+              onClick={handleSelectNormal}
+              aria-pressed={!npcResolved}
+              className={`cursor-pointer px-3.5 py-1.5 text-xs font-medium ${
+                !npcResolved
+                  ? 'bg-[#D99B26] text-[#0E1319]'
+                  : 'bg-[#1B2430] text-[#CBD5E1] hover:text-[#F8FAFC]'
+              }`}
+            >
+              通常キャラ
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!npcResolved) handleSelectNpc(NPCS[0]?.id ?? '');
+              }}
+              aria-pressed={Boolean(npcResolved)}
+              className={`cursor-pointer px-3.5 py-1.5 text-xs font-medium ${
+                npcResolved
+                  ? 'bg-[#D99B26] text-[#0E1319]'
+                  : 'bg-[#1B2430] text-[#CBD5E1] hover:text-[#F8FAFC]'
+              }`}
+            >
+              固有NPC
+            </button>
+          </div>
+
+          {npcResolved && (
+            <>
+              <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
+                <span>固有NPC</span>
+                <select
+                  value={npcResolved.npc.id}
+                  onChange={(e) => handleSelectNpc(e.target.value)}
+                  aria-label="固有NPCを選択"
+                  className="cursor-pointer rounded border border-[#D99B26]/50 bg-[#0E1319] px-2.5 py-1.5 text-xs font-medium text-[#FDE68A]"
+                >
+                  {NPCS.map((npc) => (
+                    <option key={npc.id} value={npc.id}>
+                      {npc.name}（上限Lv{resolveNpc(npc.id, null)?.form.maxLv}）
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {npcResolved.npc.forms.length > 1 && (
+                <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
+                  <span>形態</span>
+                  <select
+                    value={npcResolved.form.id}
+                    onChange={(e) => handleSelectNpcForm(e.target.value)}
+                    aria-label="固有NPCの形態を選択"
+                    className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
+                  >
+                    {npcResolved.npc.forms.map((form) => (
+                      <option key={form.id} value={form.id}>
+                        {form.label}（上限Lv{form.maxLv}）
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <span className="text-[11px] leading-relaxed text-[#94A3B8]">
+                種族・性別・個性は固有NPC固定。現職・前職は転職後の編成として変更できます。
+              </span>
+            </>
+          )}
+        </div>
+
         {/* Character Selectors */}
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
           <img
@@ -470,6 +613,8 @@ export function BuilderView({
             <span>種族</span>
             <select
               value={raceId}
+              disabled={Boolean(npcResolved)}
+              title={npcResolved ? '固有NPCは種族固定です' : undefined}
               onChange={(e) => {
                 const nextRaceId = e.target.value;
                 const nextRace = RACE_MAP[nextRaceId];
@@ -489,18 +634,32 @@ export function BuilderView({
             </select>
           </label>
 
-          {currentRace.sexes.length > 1 && (
-            <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
-              <span>性別</span>
-              <select
-                value={sex}
-                onChange={(e) => onUpdateDraft({ sex: e.target.value as CharacterSex })}
-                className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
-              >
-                <option value="male">男性</option>
-                <option value="female">女性</option>
-              </select>
-            </label>
+          {npcResolved ? (
+            <span className="text-xs text-[#94A3B8]">
+              性別{' '}
+              <span className="text-[#F1F5F9]">
+                {npcResolved.form.sex === 'male'
+                  ? '男性'
+                  : npcResolved.form.sex === 'female'
+                    ? '女性'
+                    : '性別不明'}
+              </span>
+              <span className="ml-1 text-[11px] text-[#64748B]">（固定）</span>
+            </span>
+          ) : (
+            currentRace.sexes.length > 1 && (
+              <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
+                <span>性別</span>
+                <select
+                  value={sex}
+                  onChange={(e) => onUpdateDraft({ sex: e.target.value as CharacterSex })}
+                  className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
+                >
+                  <option value="male">男性</option>
+                  <option value="female">女性</option>
+                </select>
+              </label>
+            )
           )}
 
           <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
@@ -557,7 +716,9 @@ export function BuilderView({
           <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
             <span>個性</span>
             <select
-              value={personalityId}
+              value={npcResolved ? 'none' : personalityId}
+              disabled={Boolean(npcResolved)}
+              title={npcResolved ? '固有NPCは個性を選べません（固有スキルに含まれる）' : undefined}
               onChange={(e) => onUpdateDraft({ personalityId: e.target.value })}
               className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
             >
@@ -573,7 +734,9 @@ export function BuilderView({
           <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
             <span>個性その2</span>
             <select
-              value={personality2Id}
+              value={npcResolved ? 'none' : personality2Id}
+              disabled={Boolean(npcResolved)}
+              title={npcResolved ? '固有NPCは個性その2を選べません' : undefined}
               onChange={(e) => onUpdateDraft({ personality2Id: e.target.value })}
               className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
             >
@@ -593,22 +756,22 @@ export function BuilderView({
               id="builder-level"
               type="number"
               min={1}
-              max={currentRace.maxLv}
+              max={maxLevel}
               value={level}
               onChange={(e) => {
                 const v = Number(e.target.value);
                 if (!Number.isFinite(v)) return;
-                onUpdateDraft({ level: Math.max(1, Math.min(currentRace.maxLv, Math.trunc(v))) });
+                onUpdateDraft({ level: Math.max(1, Math.min(maxLevel, Math.trunc(v))) });
               }}
               className="font-mono-num w-16 rounded border border-white/15 bg-[#0E1319] px-2 py-1.5 text-xs text-[#F1F5F9]"
             />
             <button
               type="button"
-              onClick={() => onUpdateDraft({ level: currentRace.maxLv })}
+              onClick={() => onUpdateDraft({ level: maxLevel })}
               className="cursor-pointer whitespace-nowrap rounded border border-white/15 bg-[#1B2430] px-2 py-1 text-[11px] text-[#CBD5E1] hover:border-[#D99B26]/60 hover:text-[#FDE68A]"
             >
-              最大{currentRace.maxLv}
-              {!currentRace.maxLvVerified ? '*' : ''}
+              最大{maxLevel}
+              {!npcResolved && !currentRace.maxLvVerified ? '*' : ''}
             </button>
           </div>
 
@@ -646,6 +809,9 @@ export function BuilderView({
                 ` + 前職${analysis.slotBreakdown.subClassBonus}`}
               {analysis.slotBreakdown.personalityBonus > 0 &&
                 ` + 個性${analysis.slotBreakdown.personalityBonus}`}
+              {(analysis.slotBreakdown.npcBonus ?? 0) !== 0 &&
+                ` + 固有NPC${(analysis.slotBreakdown.npcBonus ?? 0) > 0 ? '+' : ''}${analysis.slotBreakdown.npcBonus}`}
+              {analysis.slotBreakdown.slotHalf && '（Lv基本枠は[半減]で半減）'}
               {analysis.slotBreakdown.manualOffset !== 0 &&
                 ` + 手動補正${analysis.slotBreakdown.manualOffset > 0 ? '+' : ''}${analysis.slotBreakdown.manualOffset}`}
             </span>
@@ -660,7 +826,7 @@ export function BuilderView({
               </span>
             ))}
           </div>
-          {currentPersonality.id !== 'none' && (
+          {!npcResolved && currentPersonality.id !== 'none' && (
             <p className="text-[11px] text-[#94A3B8]">
               個性「<span className="text-[#E2E8F0]">{currentPersonality.name}</span>」:{' '}
               {currentPersonality.note}
@@ -964,6 +1130,10 @@ export function BuilderView({
                         {b.name}
                       </p>
                       <p className="text-[11px] text-[#94A3B8]">
+                        {(() => {
+                          const bNpc = resolveNpc(b.npcId, b.npcFormId);
+                          return bNpc ? `固有NPC ${bNpc.npc.name} · ` : '';
+                        })()}
                         {RACE_MAP[b.raceId]?.name}{' '}
                         {CLASS_MAP[effectiveMainClassId(b.mainClassId, b.subClassId)]?.name} Lv
                         {b.level} · {b.equipped.length}/
@@ -972,9 +1142,12 @@ export function BuilderView({
                             b.raceId,
                             b.mainClassId,
                             b.subClassId,
-                            b.personalityId,
+                            b.npcId ? 'none' : b.personalityId,
                             b.level,
-                            b.slotOffset
+                            b.slotOffset,
+                            resolveNpc(b.npcId, b.npcFormId)?.form.fixedItems.flatMap(
+                              (f) => f.skills
+                            ) ?? []
                           ).total
                         }
                         枠
@@ -1020,6 +1193,80 @@ export function BuilderView({
           </div>
 
           <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
+            {npcResolved && (
+              <div className="rounded-lg border border-[#D99B26]/45 bg-[#1B2430] p-3.5">
+                <p className="text-xs font-semibold text-[#FDE68A]">
+                  固有装備（固定枠・外せません）
+                </p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-[#94A3B8]">
+                  {npcResolved.npc.name}（{npcResolved.form.label}・上限Lv
+                  {npcResolved.form.maxLv}）。固有装備は装備可能数を消費せず、能力値と
+                  固有スキルが計算へ入ります。通常装備は残り{maxSlots}枠で編成してください。
+                </p>
+                <div className="mt-2.5 space-y-2">
+                  {npcResolved.form.fixedItems.map((fixed) => {
+                    const statLine = formatStatBadges(fixed.stats);
+                    const occs = analysis.characterSkillStatuses.npc.filter(
+                      (o) => o.sourceName === `固有装備「${fixed.name}」`
+                    );
+                    return (
+                      <div
+                        key={fixed.name}
+                        className="rounded border border-white/10 bg-[#141B25] px-2.5 py-2"
+                      >
+                        <p className="text-xs font-medium text-[#F8FAFC]">
+                          {fixed.name}
+                          {fixed.category && (
+                            <span className="ml-1.5 text-[10px] text-[#94A3B8]">
+                              {fixed.category}倍率対象
+                            </span>
+                          )}
+                        </p>
+                        {statLine && (
+                          <p className="font-mono-num mt-0.5 text-[11px] text-[#CBD5E1]">
+                            {statLine}
+                          </p>
+                        )}
+                        {occs.length > 0 && (
+                          <p className="mt-1 flex flex-wrap gap-1">
+                            {occs.map((occ, i) => (
+                              <span
+                                key={`${occ.label}_${i}`}
+                                title={
+                                  occ.locked
+                                    ? `Lv${occ.requiredLv}で発動（未到達）`
+                                    : occ.isDuplicate
+                                      ? `重複無効（有効元: ${occ.firstSourceName ?? ''}）`
+                                      : undefined
+                                }
+                                className={`font-mono-num rounded px-1.5 py-0.5 text-[10px] ${
+                                  occ.locked
+                                    ? 'bg-white/5 text-[#64748B]'
+                                    : occ.isDuplicate
+                                      ? 'bg-rose-950/40 text-rose-300 line-through'
+                                      : 'bg-[#D99B26]/12 text-[#FDE68A]'
+                                }`}
+                              >
+                                {occ.label}
+                                {occ.locked && `（Lv${occ.requiredLv}〜）`}
+                              </span>
+                            ))}
+                          </p>
+                        )}
+                        {fixed.note && (
+                          <p className="mt-1 text-[10px] leading-relaxed text-[#64748B]">
+                            {fixed.note}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="mt-2 text-[10px] leading-relaxed text-[#64748B]">
+                  {npcResolved.form.note}
+                </p>
+              </div>
+            )}
             {equipped.map((entry, idx) => {
               const item = itemMap[entry.itemId];
               if (!item) return null;

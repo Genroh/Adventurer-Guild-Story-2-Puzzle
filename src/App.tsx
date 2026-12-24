@@ -62,6 +62,8 @@ export default function App() {
   const initialDraft = useMemo(() => loadActiveDraft(), []);
   const initialRegistry = useMemo(() => loadItemRegistry(), []);
 
+  const [npcId, setNpcId] = useState<string | null>(initialDraft?.npcId ?? null);
+  const [npcFormId, setNpcFormId] = useState<string | null>(initialDraft?.npcFormId ?? null);
   const [raceId, setRaceId] = useState(initialDraft?.raceId ?? DEFAULT_TEMPLATE.raceId);
   const [mainClassId, setMainClassId] = useState(
     initialDraft?.mainClassId ?? DEFAULT_TEMPLATE.mainClassId
@@ -91,6 +93,8 @@ export default function App() {
   // --- localStorage persistence ---
   useEffect(() => {
     const ok = saveActiveDraft({
+      npcId,
+      npcFormId,
       raceId,
       sex,
       personality2Id,
@@ -104,13 +108,15 @@ export default function App() {
       editingBuildId,
     });
     setSaveStatus(ok ? 'saved' : 'error');
-  }, [raceId, sex, personality2Id, mainClassId, subClassId, personalityId, level, slotOffset, baseStats, equipped, editingBuildId]);
+  }, [npcId, npcFormId, raceId, sex, personality2Id, mainClassId, subClassId, personalityId, level, slotOffset, baseStats, equipped, editingBuildId]);
 
   const handleRegistryChange = useCallback((registry: ItemRegistryData) => {
     setSaveStatus(saveItemRegistry(registry) ? 'saved' : 'error');
   }, []);
 
   function handleUpdateDraft(patch: {
+    npcId?: string | null;
+    npcFormId?: string | null;
     raceId?: string;
     sex?: CharacterSex;
     personality2Id?: string;
@@ -123,6 +129,8 @@ export default function App() {
     equipped?: EquippedEntry[];
     editingBuildId?: string | null;
   }) {
+    if (patch.npcId !== undefined) setNpcId(patch.npcId);
+    if (patch.npcFormId !== undefined) setNpcFormId(patch.npcFormId);
     if (patch.raceId !== undefined) setRaceId(patch.raceId);
     if (patch.sex !== undefined) setSex(patch.sex);
     if (patch.personality2Id !== undefined) setPersonality2Id(patch.personality2Id);
@@ -137,6 +145,8 @@ export default function App() {
   }
 
   function handleResetDraft() {
+    setNpcId(null);
+    setNpcFormId(null);
     setRaceId('human');
     setSex('male');
     setPersonality2Id('none');
@@ -163,6 +173,8 @@ export default function App() {
 
   function handleEditPartyMember(build: SavedBuild) {
     handleUpdateDraft({
+      npcId: build.npcId ?? null,
+      npcFormId: build.npcFormId ?? null,
       raceId: build.raceId,
       sex: build.sex ?? 'male',
       personality2Id: build.personality2Id ?? 'none',
@@ -180,6 +192,8 @@ export default function App() {
   }
 
   const currentDraft: ActiveDraft = {
+    npcId,
+    npcFormId,
     raceId,
     sex,
     personality2Id,
@@ -208,6 +222,8 @@ export default function App() {
 
         {view === 'builder' && (
           <BuilderView
+            npcId={npcId}
+            npcFormId={npcFormId}
             raceId={raceId}
             sex={sex}
             personality2Id={personality2Id}

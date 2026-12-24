@@ -185,6 +185,44 @@ export interface Personality2Def {
   bonus: Partial<Record<BasicStatKey, number>>;
 }
 
+/**
+ * 固有NPCの固定装備（外せない固有枠）。
+ * 装備可能数は消費せず、能力値・基本能力値補正・スキルだけが計算へ入る。
+ * category があるもの（伝説のエクスカリバー・宝石類など）は装備区分倍率の対象。
+ */
+export interface NpcFixedItem {
+  name: string;
+  category?: ItemCategory;
+  subcategory?: string;
+  stats: VerifiedStats;
+  skills: SkillEntry[];
+  note?: string;
+}
+
+/** 固有NPCの形態（ヘリウスのように種族・職業・固有装備が大きく変わる場合に複数） */
+export interface NpcFormDef {
+  id: string;
+  /** 形態名（例: 初期（ヒューマノイド）／再加入後（アンデッドマン）） */
+  label: string;
+  raceId: string;
+  sex: CharacterSex;
+  /** NPC固有の上限Lv（種族上限と異なる場合がある） */
+  maxLv: number;
+  /** 初期の現職（転職後は変更可能） */
+  mainClassId: string;
+  /** 初期の前職（'none' は前職なし＝転職で前職が付く） */
+  subClassId: string;
+  fixedItems: NpcFixedItem[];
+  /** 採用した構成・ストーリー進行で増減する固有装備の注記 */
+  note: string;
+}
+
+export interface NpcDef {
+  id: string;
+  name: string;
+  forms: NpcFormDef[];
+}
+
 export interface EquippedEntry {
   instanceId: string;
   itemId: string;
@@ -212,6 +250,10 @@ export interface SlotBreakdown {
     bonus: number;
     firstSourceName: string;
   }[];
+  /** 固有NPCの固定スキルによる枠増減（[+N]/[-N]アイテム装備可能数。重複無効分は除く） */
+  npcBonus?: number;
+  /** [半減]アイテム装備可能数でLv基本枠が半減しているか */
+  slotHalf?: boolean;
   total: number;
 }
 
@@ -222,6 +264,10 @@ export interface SkillOccurrence {
   sourceName: string;
   isDuplicate: boolean;
   firstSourceName?: string;
+  /** Lv依存スキルで必要Lvに未到達（未発動）の場合 true */
+  locked?: boolean;
+  /** Lv依存スキルの必要Lv */
+  requiredLv?: number;
 }
 
 export type StatModifierKind =
@@ -358,6 +404,20 @@ export interface PuzzleAnalysis {
     mainClass: SkillOccurrence[];
     subClass: SkillOccurrence[];
     personality: SkillOccurrence[];
+    /** 固有NPCの固定装備スキル（Lv未到達分は locked） */
+    npc: SkillOccurrence[];
+  };
+  /** 固有NPC編成時の情報（通常キャラでは undefined） */
+  npcInfo?: {
+    npcId: string;
+    formId: string;
+    name: string;
+    formLabel: string;
+    maxLv: number;
+    fixedItemNames: string[];
+    /** Lv未到達で未発動の固有スキル */
+    lockedSkills: SkillOccurrence[];
+    notes: string[];
   };
   warnings: string[];
   usedSlots: number;
@@ -367,6 +427,10 @@ export interface PuzzleAnalysis {
 export interface SavedBuild {
   id: string;
   name: string;
+  /** 固有NPC ID（通常キャラ・旧データでは未設定） */
+  npcId?: string | null;
+  /** 固有NPCの形態ID（旧データでは未設定＝先頭形態） */
+  npcFormId?: string | null;
   raceId: string;
   /** 性別（旧データには無い。男女で基本能力値が違う種族のみ意味を持つ） */
   sex?: CharacterSex;

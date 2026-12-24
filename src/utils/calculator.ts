@@ -9,6 +9,7 @@ import {
   effectiveMainClassId,
   normalizeClassId,
 } from '../data/catalog';
+import { resolveNpc, skillRequiredLv } from '../data/npcs';
 import type {
   AdditionalDamageInfo,
   BasicStatKey,
@@ -19,6 +20,7 @@ import type {
   EquipmentItem,
   EquippedEntry,
   ItemCategory,
+  NpcFixedItem,
   PuzzleAnalysis,
   RaceDef,
   SkillEntry,
@@ -203,7 +205,8 @@ export function computeSlotBreakdown(
   subClassId: string,
   personalityId: string,
   level: number,
-  slotOffset: number
+  slotOffset: number,
+  npcSlotSkills: SkillEntry[] = []
 ): SlotBreakdown {
   const race = RACE_MAP[raceId];
   // マスター職は現職と前職が同系統（同職転職）の時だけ。前職は通常職として扱う。
@@ -252,14 +255,40 @@ export function computeSlotBreakdown(
     : 0;
   const manualOffset = Math.trunc(Number.isFinite(slotOffset) ? slotOffset : 0);
 
+  // 固有NPCの固定スキル: [+N]/[-N]アイテム装備可能数と[半減]アイテム装備可能数。
+  // [半減]はLv基本枠だけを半減し（切り上げ）、スキルによる増減にはかからない
+  // （Wiki「ステータス関連スキル」「基本能力値一覧」の半減テーブルと一致。
+  //  例: ファウストLv200 = 才能枠28→14 + [+1]重複除外後1 + [+2] = 17枠）。
+  // [+N]は同値の重複無効ルールを種族・職業・個性と共通で適用する。
+  let npcBonus = 0;
+  let slotHalf = false;
+  for (const skill of npcSlotSkills) {
+    if (skill.label === '[半減]アイテム装備可能数') {
+      slotHalf = true;
+      continue;
+    }
+    const m = skill.label.match(/^\[([+-]\d+)\]アイテム装備可能数$/);
+    if (!m) continue;
+    const value = Number(m[1]);
+    if (!Number.isFinite(value) || value === 0) continue;
+    npcBonus += value > 0 ? applySlotBonus(value, `固有NPC ${skill.label}`) : value;
+  }
+  const effectiveLevelSlots = slotHalf ? Math.ceil(levelSlots / 2) : levelSlots;
+
   const total = Math.max(
     1,
-    levelSlots + raceBonus + mainClassBonus + subClassBonus + personalityBonus + manualOffset
+    effectiveLevelSlots +
+      raceBonus +
+      mainClassBonus +
+      subClassBonus +
+      personalityBonus +
+      npcBonus +
+      manualOffset
   );
 
   return {
     normalLevelSlots,
-    levelSlots,
+    levelSlots: effectiveLevelSlots,
     hasSlotTalent,
     talentBonus,
     raceBonus,
@@ -268,6 +297,8 @@ export function computeSlotBreakdown(
     personalityBonus,
     manualOffset,
     duplicateSlotBonuses,
+    npcBonus,
+    slotHalf,
     total,
   };
 }
@@ -821,7 +852,8 @@ function computeAllStats(
   itemMap: Record<string, EquipmentItem>,
   activeSkills: SkillOccurrence[],
   baseStats: VerifiedStats | undefined,
-  char: CharacterContext
+  char: CharacterContext,
+  fixedItems: NpcFixedItem[] = []
 ): {
   rawEquipStats: Required<VerifiedStats>;
   computedStats: Record<keyof VerifiedStats, StatBreakdownEntry>;
@@ -865,6 +897,7 @@ function computeAllStats(
   let additionalSkillMult = 1;
   const additionalLabels: string[] = [];
   let shiftChange = false;
+  let trapZero = false;
 
   const pushUniqueNote = (note: string) => {
     if (!unappliedStatNotes.includes(note)) unappliedStatNotes.push(note);
@@ -932,7 +965,28 @@ function computeAllStats(
 
     const lvEqMultMatch = label.match(/^\[Lv倍\](.+)装備$/);
     if (lvEqMultMatch) {
-      pushUniqueNote(`${label}（Lv依存倍率のため未加算）`);
+      // [Lv倍]◯◯装備 = (1 + Lv×0.01)倍（Wiki「ステータス関連スキル」）
+      const targetName = lvEqMultMatch[1] ?? '';
+      if (targetName in EQUIP_MULT_TARGETS) {
+        addEquipMult(targetName, 1 + char.level * 0.01, `${label}（×${(1 + char.level * 0.01).toFixed(2)}）`);
+      }
+      continue;
+    }
+
+    const itemHalfMatch = label.match(/^\[1\/2\]アイテム(.+)$/);
+    if (itemHalfMatch) {
+      const statKey = SKILL_STAT_NAME_MAP[(itemHalfMatch[1] ?? '').trim()];
+      if (statKey) {
+        const cur = itemStatMult[statKey] ?? { factor: 1, labels: [] };
+        cur.factor *= 0.5;
+        cur.labels.push(label);
+        itemStatMult[statKey] = cur;
+      }
+      continue;
+    }
+
+    if (label === '[皆無]罠解除能力') {
+      trapZero = true;
       continue;
     }
 
@@ -1173,6 +1227,49 @@ function computeAllStats(
       }
     }
   }
+  // 固有NPCの固定装備: 装備枠は消費せず、称号・同一アイテムペナルティも受けない。
+  // category があるものだけ装備区分倍率を受け、アイテム能力値倍率は通常装備と同じ。
+  for (const fixed of fixedItems) {
+    if ((fixed.stats.atk ?? 0) !== 0) hasAtkVaryingItem = true;
+    itemAtkNet += fixed.stats.atk ?? 0;
+    let itemCatMult = 1;
+    const appliedLabels: string[] = [];
+    if (fixed.category) {
+      for (const [targetName, rule] of Object.entries(EQUIP_MULT_TARGETS)) {
+        if (fixed.category !== rule.category) continue;
+        if (rule.subPrefix && !fixed.subcategory?.startsWith(rule.subPrefix)) continue;
+        const multInfo = equipMultByTarget.get(targetName);
+        if (multInfo && multInfo.factor !== 1) {
+          itemCatMult *= multInfo.factor;
+          appliedLabels.push(...multInfo.labels);
+        }
+      }
+    }
+    for (const k of STAT_KEYS) {
+      const val = fixed.stats[k];
+      if (val === undefined) continue;
+      rawEquipStats[k] += val;
+      if (BASE_STAT_KEYS.includes(k)) {
+        equipTotal[k] += val;
+        continue;
+      }
+      let scaled = val;
+      if (k !== 'critPct') scaled *= itemCatMult;
+      const multInfo = itemStatMult[k as CombatStatKey];
+      if (multInfo) {
+        scaled = k === 'critPct' && scaled < 0 ? scaled / multInfo.factor : scaled * multInfo.factor;
+      }
+      if (k === 'hits') scaled = roundItemHits(scaled);
+      equipTotal[k] += scaled;
+      if (val !== 0) {
+        if (k !== 'critPct' && appliedLabels.length > 0) {
+          appliedLabels.forEach((lbl) => equipMultUsedLabels.get(k)?.add(lbl));
+        }
+        if (multInfo) multInfo.labels.forEach((lbl) => itemMultUsedLabels.get(k)?.add(lbl));
+      }
+    }
+  }
+
   for (const k of COMBAT_STAT_KEYS) {
     for (const lbl of equipMultUsedLabels.get(k) ?? []) {
       modifiersByStat[k].push({ kind: 'equipMult', label: lbl });
@@ -1400,6 +1497,12 @@ function computeAllStats(
     });
   }
 
+  if (trapZero) {
+    // [皆無]罠解除能力（ファウスト固有）: 罠解除能力は1に固定される
+    finalValue.trap = 1;
+    modifiersByStat.trap.push({ kind: 'info', label: '[皆無]罠解除能力（1固定）' });
+  }
+
   const additionalSourceStat = shiftChange ? 'agi' : 'str';
   const additionalSourceValue = effectiveBase[additionalSourceStat];
   const additionalFactor =
@@ -1545,6 +1648,9 @@ function computeAllStats(
 export interface AnalyzeOptions {
   sex?: CharacterSex;
   personality2Id?: string;
+  /** 固有NPC ID（指定時は種族・性別・上限Lv・固有装備をNPC定義から解決する） */
+  npcId?: string | null;
+  npcFormId?: string | null;
 }
 
 /** スキル値の取得（value未設定時はラベルの先頭数値から読む） */
@@ -1629,12 +1735,19 @@ export function analyzeLoadout(
   baseStats?: VerifiedStats,
   options: AnalyzeOptions = {}
 ): PuzzleAnalysis {
-  const race = RACE_MAP[raceId] ?? RACE_MAP['human'];
+  // 固有NPC: 種族・性別・上限LvはNPC定義を正とし、個性・個性その2は固定（無効）。
+  // 現職・前職は転職後の編成を試せるよう引数をそのまま使う。
+  const npcResolved = resolveNpc(options.npcId, options.npcFormId);
+  const effectiveRaceId = npcResolved ? npcResolved.form.raceId : raceId;
+  const effectiveLevel = npcResolved
+    ? Math.max(1, Math.min(level, npcResolved.form.maxLv))
+    : level;
+  const race = RACE_MAP[effectiveRaceId] ?? RACE_MAP['human'];
   // マスター職は現職と前職が同系統（同職転職）の時だけ成立する。
   // 旧データの `*_master` 単独指定は通常職として扱い、前職も通常職に正規化する。
   const mainCls = CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)];
   const subCls = CLASS_MAP[normalizeClassId(subClassId)];
-  const personality = PERSONALITY_MAP[personalityId];
+  const personality = npcResolved ? undefined : PERSONALITY_MAP[personalityId];
 
   // 1. 種族・現職・前職・個性・装備（超レア称号含む）のスキルを収集。
   //    宝石改造のスキルは引き継がれないため対象外。
@@ -1644,6 +1757,7 @@ export function analyzeLoadout(
     mainClass: [],
     subClass: [],
     personality: [],
+    npc: [],
   };
   const entrySkillStatuses: Record<string, SkillOccurrence[]> = {};
   const allOccurrences: SkillOccurrence[] = [];
@@ -1679,6 +1793,27 @@ export function analyzeLoadout(
   }
   if (personality && personality.id !== 'none') {
     register(personality.skills, `個性「${personality.name}」`, characterSkillStatuses.personality);
+  }
+  // 固有NPCの固定装備スキル。Lv依存スキルは到達Lvでのみ有効化し、
+  // 未到達分は locked として表示用に保持する（重複判定・集計には入れない）。
+  if (npcResolved) {
+    for (const fixed of npcResolved.form.fixedItems) {
+      for (const skill of fixed.skills) {
+        const requiredLv = skillRequiredLv(skill.label);
+        const locked = requiredLv !== undefined && effectiveLevel < requiredLv;
+        const occ: SkillOccurrence = {
+          label: skill.label,
+          group: skill.group,
+          value: skill.value,
+          sourceName: `固有装備「${fixed.name}」`,
+          isDuplicate: false,
+          locked,
+          requiredLv,
+        };
+        characterSkillStatuses.npc.push(occ);
+        if (!locked) allOccurrences.push(occ);
+      }
+    }
   }
 
   for (const entry of equipped) {
@@ -1785,16 +1920,23 @@ export function analyzeLoadout(
   }
 
   // 4. スロット枠とステータス計算
+  const npcSlotSkills = npcResolved
+    ? npcResolved.form.fixedItems.flatMap((fixed) => fixed.skills)
+    : [];
   const slotBreakdown = computeSlotBreakdown(
-    raceId,
+    effectiveRaceId,
     mainClassId,
     subClassId,
-    personalityId,
-    level,
-    slotOffset
+    npcResolved ? 'none' : personalityId,
+    effectiveLevel,
+    slotOffset,
+    npcSlotSkills
   );
-  const sex: CharacterSex =
-    options.sex && race && race.sexes.includes(options.sex)
+  // NPCの性別は種族の性別選択肢に無くても固定（例: 女性サイボーグのリリーナ、
+  // 男性天狗のクラマ、性別不明のセッタ／ケルベロス）。装備制限もこの性別で判定する。
+  const sex: CharacterSex = npcResolved
+    ? npcResolved.form.sex
+    : options.sex && race && race.sexes.includes(options.sex)
       ? options.sex
       : race?.sexes[0] ?? 'male';
   const fallbackRace: RaceDef = {
@@ -1807,16 +1949,33 @@ export function analyzeLoadout(
     skills: [],
     note: '',
   };
-  const computed = computeAllStats(equipped, itemMap, activeSkills, baseStats, {
-    race: race ?? fallbackRace,
-    sex,
-    mainCls,
-    // 前職名の表示用に同系統（マスター職）でも渡す。パッシブ登録は上で除外済み。
-    subCls: subCls && subCls.lineId !== 'none' ? subCls : undefined,
-    level,
-    personality2Id: options.personality2Id ?? 'none',
-  });
+  const computed = computeAllStats(
+    equipped,
+    itemMap,
+    activeSkills,
+    baseStats,
+    {
+      race: race ?? fallbackRace,
+      sex,
+      mainCls,
+      // 前職名の表示用に同系統（マスター職）でも渡す。パッシブ登録は上で除外済み。
+      subCls: subCls && subCls.lineId !== 'none' ? subCls : undefined,
+      level: effectiveLevel,
+      personality2Id: npcResolved ? 'none' : options.personality2Id ?? 'none',
+    },
+    npcResolved ? npcResolved.form.fixedItems : []
+  );
 
+  if (npcResolved) {
+    computed.character.notes.push(
+      `固有NPC「${npcResolved.npc.name}」（${npcResolved.form.label}・上限Lv${npcResolved.form.maxLv}）として計算しています。固有装備は固定枠で装備可能数を消費しません。${npcResolved.form.note}`
+    );
+  }
+
+  // [暗黒卿Lv100]再び願う者（ファウスト固有）: 自身の獲得経験値3倍
+  if (activeSkills.some((sk) => sk.label === '[暗黒卿Lv100]再び願う者')) {
+    expMultFactor *= 3;
+  }
   // 職業スキル由来のパーティ倍率（人徳/修行・栄華/搾取）は高い方のみ合流
   expMultFactor *= computed.jobExpPartyMult;
   gpMultFactor *= computed.jobGpPartyMult;
@@ -1837,7 +1996,11 @@ export function analyzeLoadout(
       `装備枠オーバー: ${equipped.length}枠使用 / 上限${slotBreakdown.total}枠（超過${equipped.length - slotBreakdown.total}枠）`
     );
   }
-  if (race && level > race.maxLv) {
+  if (npcResolved && level > npcResolved.form.maxLv) {
+    warnings.push(
+      `${npcResolved.npc.name}のLv上限は${npcResolved.form.maxLv}です（現在Lv${level}）。上限Lvで計算しています。`
+    );
+  } else if (!npcResolved && race && level > race.maxLv) {
     warnings.push(`${race.name}のLv上限は${race.maxLv}です（現在Lv${level}）。`);
   }
   if (race?.id === 'cyborg' && mainCls && mainCls.lineId !== 'none' && mainCls.lineId !== 'warrior') {
@@ -1897,6 +2060,18 @@ export function analyzeLoadout(
     duplicateSkills,
     entrySkillStatuses,
     characterSkillStatuses,
+    npcInfo: npcResolved
+      ? {
+          npcId: npcResolved.npc.id,
+          formId: npcResolved.form.id,
+          name: npcResolved.npc.name,
+          formLabel: npcResolved.form.label,
+          maxLv: npcResolved.form.maxLv,
+          fixedItemNames: npcResolved.form.fixedItems.map((f) => f.name),
+          lockedSkills: characterSkillStatuses.npc.filter((o) => o.locked),
+          notes: [npcResolved.form.note],
+        }
+      : undefined,
     warnings,
     usedSlots: equipped.length,
     slotBreakdown,

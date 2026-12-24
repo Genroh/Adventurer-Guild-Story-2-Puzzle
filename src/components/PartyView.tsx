@@ -20,6 +20,7 @@ import {
   effectiveMainClassId,
   normalizeClassId,
 } from '../data/catalog';
+import { resolveNpc } from '../data/npcs';
 import type { PuzzleAnalysis, SavedBuild, SavedParty, VerifiedStats } from '../types';
 import { analyzeLoadout, getEntryDisplayName } from '../utils/calculator';
 import { useItemRegistry } from '../utils/itemRegistry';
@@ -60,7 +61,9 @@ function buildSummary(build: SavedBuild): string {
   const race = RACE_MAP[build.raceId]?.name ?? build.raceId;
   const mainClass =
     CLASS_MAP[effectiveMainClassId(build.mainClassId, build.subClassId)]?.name ?? build.mainClassId;
-  return `${race} / ${mainClass} Lv${build.level} · ${build.equipped.length}枠`;
+  const npc = resolveNpc(build.npcId, build.npcFormId);
+  const prefix = npc ? `固有NPC ${npc.npc.name} · ` : '';
+  return `${prefix}${race} / ${mainClass} Lv${build.level} · ${build.equipped.length}枠`;
 }
 
 interface StatRow {
@@ -329,7 +332,12 @@ export function PartyView({
             build.equipped,
             itemMap,
             build.baseStats ?? {},
-            { sex: build.sex ?? 'male', personality2Id: build.personality2Id ?? 'none' }
+            {
+              sex: build.sex ?? 'male',
+              personality2Id: build.personality2Id ?? 'none',
+              npcId: build.npcId ?? null,
+              npcFormId: build.npcFormId ?? null,
+            }
           )
         : null;
       return { index, buildId, build, analysis, missing: Boolean(buildId && !build) };
@@ -346,6 +354,15 @@ export function PartyView({
     }
     return new Set([...counts.entries()].filter(([, count]) => count > 1).map(([id]) => id));
   }, [selectedParty]);
+
+  const duplicateNpcIdsInParty = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const member of members) {
+      const npcId = member.build?.npcId;
+      if (npcId) counts.set(npcId, (counts.get(npcId) ?? 0) + 1);
+    }
+    return new Set([...counts.entries()].filter(([, count]) => count > 1).map(([id]) => id));
+  }, [members]);
 
   const otherPartyUsage = useMemo(() => {
     const usage = new Map<string, string[]>();
@@ -488,6 +505,20 @@ export function PartyView({
       setNotice('同じ保存済みビルドは同一PTへ重複追加できません');
       return;
     }
+    const candidate = buildId ? buildMap.get(buildId) : null;
+    if (candidate?.npcId) {
+      const conflict = members.some(
+        (member) =>
+          member.index !== slotIndex && member.build?.npcId === candidate.npcId
+      );
+      if (conflict) {
+        playErrorSound();
+        setNotice(
+          `固有NPC「${resolveNpc(candidate.npcId, candidate.npcFormId)?.npc.name ?? candidate.npcId}」は同一PTへ重複追加できません`
+        );
+        return;
+      }
+    }
     const memberBuildIds = [...selectedParty.memberBuildIds];
     memberBuildIds[slotIndex] = buildId;
     updateParty(selectedParty.id, { memberBuildIds });
@@ -512,9 +543,16 @@ export function PartyView({
     const className =
       CLASS_MAP[effectiveMainClassId(currentDraft.mainClassId, currentDraft.subClassId)]?.name ??
       currentDraft.mainClassId;
+    const draftNpc = resolveNpc(currentDraft.npcId, currentDraft.npcFormId);
     const record: SavedBuild = {
       id: makeUid('build'),
-      name: currentBuildName.trim() || `${raceName} ${className} Lv${currentDraft.level}`,
+      name:
+        currentBuildName.trim() ||
+        (draftNpc
+          ? `${draftNpc.npc.name} ${className} Lv${currentDraft.level}`
+          : `${raceName} ${className} Lv${currentDraft.level}`),
+      npcId: currentDraft.npcId ?? null,
+      npcFormId: currentDraft.npcFormId ?? null,
       raceId: currentDraft.raceId,
       sex: currentDraft.sex ?? 'male',
       personality2Id: currentDraft.personality2Id ?? 'none',
@@ -537,6 +575,18 @@ export function PartyView({
 
   function addCurrentDraftToSlot(slotIndex: number) {
     if (!selectedParty) return;
+    if (
+      currentDraft.npcId &&
+      members.some(
+        (member) => member.index !== slotIndex && member.build?.npcId === currentDraft.npcId
+      )
+    ) {
+      playErrorSound();
+      setNotice(
+        `固有NPC「${resolveNpc(currentDraft.npcId, currentDraft.npcFormId)?.npc.name ?? currentDraft.npcId}」はこのPTに既に編成されています`
+      );
+      return;
+    }
     const build = createBuildFromCurrentDraft();
     const memberBuildIds = [...selectedParty.memberBuildIds];
     memberBuildIds[slotIndex] = build.id;
@@ -561,7 +611,8 @@ export function PartyView({
     addCurrentDraftToSlot(slotIndex);
   }
 
-  const currentDraftSummary = `${RACE_MAP[currentDraft.raceId]?.name ?? currentDraft.raceId} / ${
+  const currentDraftNpc = resolveNpc(currentDraft.npcId, currentDraft.npcFormId);
+  const currentDraftSummary = `${currentDraftNpc ? `固有NPC ${currentDraftNpc.npc.name} · ` : ''}${RACE_MAP[currentDraft.raceId]?.name ?? currentDraft.raceId} / ${
     CLASS_MAP[effectiveMainClassId(currentDraft.mainClassId, currentDraft.subClassId)]?.name ??
     currentDraft.mainClassId
   } Lv${currentDraft.level} · ${currentDraft.equipped.length}枠`;
@@ -765,6 +816,9 @@ export function PartyView({
               {members.map((member) => {
                 const otherParties = member.buildId ? otherPartyUsage.get(member.buildId) ?? [] : [];
                 const duplicateInParty = member.buildId ? duplicateBuildIdsInParty.has(member.buildId) : false;
+                const duplicateNpcInParty = member.build?.npcId
+                  ? duplicateNpcIdsInParty.has(member.build.npcId)
+                  : false;
                 return (
                   <article
                     key={member.index}
@@ -854,10 +908,15 @@ export function PartyView({
                       </dl>
                     )}
 
-                    {(duplicateInParty || otherParties.length > 0 || (member.analysis?.warnings.length ?? 0) > 0) && (
+                    {(duplicateInParty || duplicateNpcInParty || otherParties.length > 0 || (member.analysis?.warnings.length ?? 0) > 0) && (
                       <div className="mt-2.5 space-y-1 text-[11px]">
                         {duplicateInParty && (
                           <p className="text-rose-300">警告: 同じビルドがこのPT内に重複しています。</p>
+                        )}
+                        {duplicateNpcInParty && (
+                          <p className="text-rose-300">
+                            警告: 同じ固有NPCがこのPT内に重複しています（ゲーム内では同一NPCは1人だけです）。
+                          </p>
                         )}
                         {otherParties.length > 0 && (
                           <p className="text-[#FDE68A]">他PTでも使用中: {[...new Set(otherParties)].join('、')}</p>
@@ -886,11 +945,27 @@ export function PartyView({
                           const alreadyInParty = selectedParty.memberBuildIds.some(
                             (id, index) => id === build.id && index !== member.index
                           );
+                          const sameNpcInParty = Boolean(
+                            build.npcId &&
+                              members.some(
+                                (m) => m.index !== member.index && m.build?.npcId === build.npcId
+                              )
+                          );
                           const usedElsewhere = (otherPartyUsage.get(build.id) ?? []).length > 0;
                           return (
-                            <option key={build.id} value={build.id} disabled={alreadyInParty}>
+                            <option
+                              key={build.id}
+                              value={build.id}
+                              disabled={alreadyInParty || sameNpcInParty}
+                            >
                               {build.name}（{buildSummary(build)}）
-                              {alreadyInParty ? ' — このPTに編成済み' : usedElsewhere ? ' — 他PT使用中' : ''}
+                              {alreadyInParty
+                                ? ' — このPTに編成済み'
+                                : sameNpcInParty
+                                  ? ' — 同じ固有NPCが編成済み'
+                                  : usedElsewhere
+                                    ? ' — 他PT使用中'
+                                    : ''}
                             </option>
                           );
                         })}

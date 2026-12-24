@@ -12,6 +12,10 @@ const PARTIES_KEY = 'bokugiru2_planner_parties_v1';
 export const PARTY_SIZE = 6;
 
 export interface ActiveDraft {
+  /** 固有NPC ID（通常キャラ・旧データでは未設定） */
+  npcId?: string | null;
+  /** 固有NPCの形態ID（旧データでは未設定） */
+  npcFormId?: string | null;
   raceId: string;
   /** 性別（旧データには無い） */
   sex?: CharacterSex;
@@ -63,6 +67,8 @@ export function sanitizeDraft(raw: unknown): ActiveDraft | null {
     return null;
   }
   return {
+    npcId: typeof d.npcId === 'string' ? d.npcId : null,
+    npcFormId: typeof d.npcFormId === 'string' ? d.npcFormId : null,
     raceId: d.raceId,
     sex: d.sex === 'male' || d.sex === 'female' || d.sex === 'unknown' ? d.sex : undefined,
     personality2Id: typeof d.personality2Id === 'string' ? d.personality2Id : undefined,
@@ -93,6 +99,8 @@ export function sanitizeBuilds(raw: unknown): SavedBuild[] {
     )
     .map((b) => ({
       ...b,
+      npcId: typeof b.npcId === 'string' ? b.npcId : null,
+      npcFormId: typeof b.npcFormId === 'string' ? b.npcFormId : null,
       // マスター職は現職・前職が同系統の時に導出するため、旧 `*_master` は系統IDへ戻す。
       mainClassId: typeof b.mainClassId === 'string' ? normalizeClassId(b.mainClassId) : b.mainClassId,
       subClassId: typeof b.subClassId === 'string' ? normalizeClassId(b.subClassId) : b.subClassId,
