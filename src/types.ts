@@ -382,6 +382,17 @@ export interface SavedBuild {
   updatedAt: number;
 }
 
+/**
+ * PT編成。メンバーは保存済みビルドへの参照で保持し、ビルド更新をそのまま反映する。
+ * memberBuildIds は常に6枠（空枠は null）。参照先が削除された枠は欠落として表示する。
+ */
+export interface SavedParty {
+  id: string;
+  name: string;
+  memberBuildIds: (string | null)[];
+  updatedAt: number;
+}
+
 export interface LoadoutTemplate {
   id: string;
   name: string;
@@ -397,4 +408,4 @@ export interface LoadoutTemplate {
   equipped: Omit<EquippedEntry, 'instanceId'>[];
 }
 
-export type AppView = 'builder' | 'titles' | 'catalog';
+export type AppView = 'builder' | 'party' | 'titles' | 'catalog';

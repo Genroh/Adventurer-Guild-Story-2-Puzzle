@@ -1,6 +1,6 @@
 // 冒険者ギルド物語2 装備パズル
 //
-// Standalone Vite app. Drafts, saved builds and item edits persist in
+// Standalone Vite app. Drafts, saved builds, parties and item edits persist in
 // localStorage (same keys as the original app), so existing browser data
 // keeps loading.
 
@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BuilderView } from './components/BuilderView';
 import { CatalogView } from './components/CatalogView';
 import { Header, type SaveStatus } from './components/Header';
+import { PartyView } from './components/PartyView';
 import { TitlesView } from './components/TitlesView';
 import { LOADOUT_TEMPLATES } from './data/catalog';
 import type {
@@ -17,6 +18,7 @@ import type {
   ItemRegistryData,
   LoadoutTemplate,
   SavedBuild,
+  SavedParty,
   VerifiedStats,
 } from './types';
 import { ItemRegistryProvider } from './utils/itemRegistry';
@@ -24,9 +26,12 @@ import {
   loadActiveDraft,
   loadItemRegistry,
   loadSavedBuilds,
+  loadSavedParties,
   saveActiveDraft,
   saveItemRegistry,
   saveSavedBuilds,
+  saveSavedParties,
+  type ActiveDraft,
 } from './utils/storage';
 
 let initUid = 1;
@@ -49,6 +54,7 @@ const DEFAULT_TEMPLATE: LoadoutTemplate = LOADOUT_TEMPLATES[0] ?? {
 export default function App() {
   const [view, setView] = useState<AppView>('builder');
   const [savedBuilds, setSavedBuilds] = useState<SavedBuild[]>(() => loadSavedBuilds());
+  const [savedParties, setSavedParties] = useState<SavedParty[]>(() => loadSavedParties());
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
 
   // Read the stored draft / registry once on mount; later edits never get
@@ -78,6 +84,9 @@ export default function App() {
   const [equipped, setEquipped] = useState<EquippedEntry[]>(
     initialDraft?.equipped ?? makeInitEntries(DEFAULT_TEMPLATE.equipped)
   );
+  const [editingBuildId, setEditingBuildId] = useState<string | null>(
+    initialDraft?.editingBuildId ?? null
+  );
 
   // --- localStorage persistence ---
   useEffect(() => {
@@ -92,9 +101,10 @@ export default function App() {
       slotOffset,
       baseStats,
       equipped,
+      editingBuildId,
     });
     setSaveStatus(ok ? 'saved' : 'error');
-  }, [raceId, sex, personality2Id, mainClassId, subClassId, personalityId, level, slotOffset, baseStats, equipped]);
+  }, [raceId, sex, personality2Id, mainClassId, subClassId, personalityId, level, slotOffset, baseStats, equipped, editingBuildId]);
 
   const handleRegistryChange = useCallback((registry: ItemRegistryData) => {
     setSaveStatus(saveItemRegistry(registry) ? 'saved' : 'error');
@@ -111,6 +121,7 @@ export default function App() {
     slotOffset?: number;
     baseStats?: VerifiedStats;
     equipped?: EquippedEntry[];
+    editingBuildId?: string | null;
   }) {
     if (patch.raceId !== undefined) setRaceId(patch.raceId);
     if (patch.sex !== undefined) setSex(patch.sex);
@@ -122,6 +133,7 @@ export default function App() {
     if (patch.slotOffset !== undefined) setSlotOffset(patch.slotOffset);
     if (patch.baseStats !== undefined) setBaseStats(patch.baseStats);
     if (patch.equipped !== undefined) setEquipped(patch.equipped);
+    if (patch.editingBuildId !== undefined) setEditingBuildId(patch.editingBuildId);
   }
 
   function handleResetDraft() {
@@ -135,6 +147,7 @@ export default function App() {
     setSlotOffset(0);
     setBaseStats({});
     setEquipped([]);
+    setEditingBuildId(null);
     setView('builder');
   }
 
@@ -142,6 +155,43 @@ export default function App() {
     setSavedBuilds(builds);
     setSaveStatus(saveSavedBuilds(builds) ? 'saved' : 'error');
   }
+
+  function handleSaveParties(parties: SavedParty[]) {
+    setSavedParties(parties);
+    setSaveStatus(saveSavedParties(parties) ? 'saved' : 'error');
+  }
+
+  function handleEditPartyMember(build: SavedBuild) {
+    handleUpdateDraft({
+      raceId: build.raceId,
+      sex: build.sex ?? 'male',
+      personality2Id: build.personality2Id ?? 'none',
+      mainClassId: build.mainClassId,
+      subClassId: build.subClassId,
+      personalityId: build.personalityId,
+      level: build.level,
+      slotOffset: build.slotOffset,
+      baseStats: build.baseStats ?? {},
+      equipped: build.equipped.map((entry) => ({ ...entry })),
+      editingBuildId: build.id,
+    });
+    setView('builder');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  const currentDraft: ActiveDraft = {
+    raceId,
+    sex,
+    personality2Id,
+    mainClassId,
+    subClassId,
+    personalityId,
+    level,
+    slotOffset,
+    baseStats,
+    equipped,
+    editingBuildId,
+  };
 
   return (
     <ItemRegistryProvider
@@ -169,8 +219,20 @@ export default function App() {
             baseStats={baseStats}
             equipped={equipped}
             savedBuilds={savedBuilds}
+            editingBuildId={editingBuildId}
             onUpdateDraft={handleUpdateDraft}
             onSaveBuilds={handleSaveBuilds}
+          />
+        )}
+
+        {view === 'party' && (
+          <PartyView
+            parties={savedParties}
+            savedBuilds={savedBuilds}
+            currentDraft={currentDraft}
+            onSaveParties={handleSaveParties}
+            onSaveBuilds={handleSaveBuilds}
+            onEditMember={handleEditPartyMember}
           />
         )}
 
@@ -179,7 +241,7 @@ export default function App() {
         {view === 'catalog' && <CatalogView />}
 
         <footer className="mt-16 border-t border-white/10 px-4 py-6 text-center text-xs text-[#64748B]">
-          冒険者ギルド物語2 装備パズル — 編成・保存ビルド・装備編集データはこのブラウザのlocalStorageに自動保存されます。暫定値・未収録装備は各画面の「編集」「追加」から修正できます。
+          冒険者ギルド物語2 装備パズル — 編成・保存ビルド・PT編成・装備編集データはこのブラウザのlocalStorageに自動保存されます。暫定値・未収録装備は各画面の「編集」「追加」から修正できます。
         </footer>
       </div>
     </ItemRegistryProvider>

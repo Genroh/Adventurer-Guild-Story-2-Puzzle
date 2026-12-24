@@ -17,10 +17,11 @@ const SAVE_STATUS_LABEL: Record<SaveStatus, string> = {
 };
 
 export function Header({ currentView, onNavigate, onResetDraft, saveStatus }: HeaderProps) {
-  const navItems: { id: AppView; label: string }[] = [
-    { id: 'builder', label: '装備パズル' },
-    { id: 'titles', label: '称号・超レア' },
-    { id: 'catalog', label: '装備品一覧' },
+  const navItems: { id: AppView; label: string; shortLabel: string }[] = [
+    { id: 'builder', label: '装備パズル', shortLabel: '装備' },
+    { id: 'party', label: 'PT編成', shortLabel: 'PT編成' },
+    { id: 'titles', label: '称号・超レア', shortLabel: '称号' },
+    { id: 'catalog', label: '装備品一覧', shortLabel: '一覧' },
   ];
 
   return (
@@ -45,7 +46,7 @@ export function Header({ currentView, onNavigate, onResetDraft, saveStatus }: He
           </button>
 
           {/* Tabs stay visible at every width (no hamburger menu). */}
-          <nav aria-label="主要画面" className="hidden items-center gap-6 sm:flex sm:gap-8">
+          <nav aria-label="主要画面" className="hidden items-center gap-5 md:flex lg:gap-8">
             {navItems.map((item) => {
               const active = currentView === item.id;
               return (
@@ -85,8 +86,8 @@ export function Header({ currentView, onNavigate, onResetDraft, saveStatus }: He
           </div>
         </div>
 
-        {/* Phone: the same three tabs as a full-width second row. */}
-        <nav aria-label="主要画面" className="flex items-stretch gap-1 pb-2 sm:hidden">
+        {/* Phone/tablet: all four tabs stay visible as a full-width second row. */}
+        <nav aria-label="主要画面" className="grid grid-cols-4 items-stretch gap-1 pb-2 md:hidden">
           {navItems.map((item) => {
             const active = currentView === item.id;
             return (
@@ -95,13 +96,13 @@ export function Header({ currentView, onNavigate, onResetDraft, saveStatus }: He
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => onNavigate(item.id)}
-                className={`flex-1 cursor-pointer whitespace-nowrap rounded-md border-b-2 px-2 py-2 text-sm font-medium transition-colors ${
+                className={`cursor-pointer whitespace-nowrap rounded-md border-b-2 px-1 py-2 text-[13px] font-medium transition-colors sm:text-sm ${
                   active
                     ? 'border-[#D99B26] bg-[#D99B26]/10 text-[#F8FAFC]'
                     : 'border-transparent text-[#94A3B8]'
                 }`}
               >
-                {item.label}
+                {item.shortLabel}
               </button>
             );
           })}

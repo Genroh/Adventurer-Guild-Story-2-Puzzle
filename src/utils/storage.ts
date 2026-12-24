@@ -1,13 +1,15 @@
 import { normalizeClassId } from '../data/characters';
-import type { CharacterSex, ItemRegistryData, SavedBuild, VerifiedStats } from '../types';
+import type { CharacterSex, ItemRegistryData, SavedBuild, SavedParty, VerifiedStats } from '../types';
 
-// Persistence for the standalone app: the in-progress draft, saved builds
-// and item overrides / custom items live in localStorage under the same
+// Persistence for the standalone app: the in-progress draft, saved builds,
+// parties and item overrides / custom items live in localStorage under the same
 // keys the original app used, so existing browser data keeps loading.
 
 const BUILDS_KEY = 'bokugiru2_planner_builds_v3';
 const DRAFT_KEY = 'bokugiru2_planner_draft_v3';
 const ITEM_REGISTRY_KEY = 'bokugiru2_item_registry_v1';
+const PARTIES_KEY = 'bokugiru2_planner_parties_v1';
+export const PARTY_SIZE = 6;
 
 export interface ActiveDraft {
   raceId: string;
@@ -23,6 +25,8 @@ export interface ActiveDraft {
   /** 素の基礎能力値（旧データには無いので任意） */
   baseStats?: VerifiedStats;
   equipped: SavedBuild['equipped'];
+  /** 編集中の保存済みビルドID（PTメンバー編集・ビルド読み込み時。旧データには無い） */
+  editingBuildId?: string | null;
 }
 
 /** Keep only finite numeric stat values; anything else becomes empty. */
@@ -72,6 +76,7 @@ export function sanitizeDraft(raw: unknown): ActiveDraft | null {
     equipped: d.equipped.filter(
       (e) => e && typeof e === 'object' && typeof e.itemId === 'string'
     ),
+    editingBuildId: typeof d.editingBuildId === 'string' ? d.editingBuildId : null,
   };
 }
 
@@ -97,6 +102,30 @@ export function sanitizeBuilds(raw: unknown): SavedBuild[] {
     }));
 }
 
+export function sanitizeParties(raw: unknown): SavedParty[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const parties: SavedParty[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const p = entry as Partial<SavedParty>;
+    if (typeof p.id !== 'string' || !p.id || seen.has(p.id)) continue;
+    seen.add(p.id);
+    const rawMembers = Array.isArray(p.memberBuildIds) ? p.memberBuildIds : [];
+    const memberBuildIds: (string | null)[] = Array.from({ length: PARTY_SIZE }, (_, i) => {
+      const value = rawMembers[i];
+      return typeof value === 'string' && value ? value : null;
+    });
+    parties.push({
+      id: p.id,
+      name: typeof p.name === 'string' && p.name.trim() ? p.name : '無名PT',
+      memberBuildIds,
+      updatedAt: typeof p.updatedAt === 'number' && Number.isFinite(p.updatedAt) ? p.updatedAt : 0,
+    });
+  }
+  return parties;
+}
+
 export function sanitizeRegistry(raw: unknown): ItemRegistryData {
   if (!raw || typeof raw !== 'object') return { overrides: {}, customItems: [] };
   const parsed = raw as Partial<ItemRegistryData>;
@@ -114,6 +143,10 @@ export function parseDraftDocument(raw: string | null): ActiveDraft | null {
 
 export function parseBuildsDocument(raw: string | null): SavedBuild[] {
   return sanitizeBuilds(parseJson(raw));
+}
+
+export function parsePartiesDocument(raw: string | null): SavedParty[] {
+  return sanitizeParties(parseJson(raw));
 }
 
 export function parseRegistryDocument(raw: string | null): ItemRegistryData {
@@ -135,6 +168,14 @@ export function loadActiveDraft(): ActiveDraft | null {
     return sanitizeDraft(parseJson(localStorage.getItem(DRAFT_KEY)));
   } catch {
     return null;
+  }
+}
+
+export function loadSavedParties(): SavedParty[] {
+  try {
+    return sanitizeParties(parseJson(localStorage.getItem(PARTIES_KEY)));
+  } catch {
+    return [];
   }
 }
 
@@ -165,4 +206,8 @@ export function saveActiveDraft(draft: ActiveDraft): boolean {
 
 export function saveItemRegistry(registry: ItemRegistryData): boolean {
   return writeJson(ITEM_REGISTRY_KEY, registry);
+}
+
+export function saveSavedParties(parties: SavedParty[]): boolean {
+  return writeJson(PARTIES_KEY, parties);
 }

@@ -12,7 +12,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CLASS_MAP,
   CLASSES,
@@ -94,6 +94,7 @@ interface BuilderViewProps {
   baseStats: VerifiedStats;
   equipped: EquippedEntry[];
   savedBuilds: SavedBuild[];
+  editingBuildId: string | null;
   onUpdateDraft: (patch: {
     raceId?: string;
     sex?: CharacterSex;
@@ -105,6 +106,7 @@ interface BuilderViewProps {
     slotOffset?: number;
     baseStats?: VerifiedStats;
     equipped?: EquippedEntry[];
+    editingBuildId?: string | null;
   }) => void;
   onSaveBuilds: (builds: SavedBuild[]) => void;
 }
@@ -156,6 +158,7 @@ export function BuilderView({
   baseStats,
   equipped,
   savedBuilds,
+  editingBuildId,
   onUpdateDraft,
   onSaveBuilds,
 }: BuilderViewProps) {
@@ -187,6 +190,16 @@ export function BuilderView({
     const t = window.setTimeout(() => setNotice(null), 2400);
     return () => window.clearTimeout(t);
   }, [notice]);
+
+  const editingBuild = editingBuildId
+    ? savedBuilds.find((build) => build.id === editingBuildId) ?? null
+    : null;
+  const previousEditingBuildIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (previousEditingBuildIdRef.current === editingBuildId) return;
+    previousEditingBuildIdRef.current = editingBuildId;
+    if (editingBuild) setBuildName(editingBuild.name);
+  }, [editingBuildId, editingBuild]);
 
   const currentRace = RACE_MAP[raceId] ?? RACES[0] ?? {
     id: 'human',
@@ -292,17 +305,20 @@ export function BuilderView({
       level: tpl.level,
       slotOffset: tpl.slotOffset,
       equipped: tpl.equipped.map((e) => ({ ...e, instanceId: makeUid() })),
+      editingBuildId: null,
     });
     playSuperRareSound();
     setNotice(`「${tpl.name}」を読み込みました`);
   }
 
-  function handleSaveBuild() {
+  function handleSaveBuild(asNew = false) {
+    const updating = !asNew && editingBuild ? editingBuild : null;
     const name =
       buildName.trim() ||
+      updating?.name ||
       `${CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name ?? '構成'}（${equipped.length}枠）`;
     const record: SavedBuild = {
-      id: makeUid(),
+      id: updating?.id ?? makeUid(),
       name,
       raceId,
       sex,
@@ -316,10 +332,19 @@ export function BuilderView({
       equipped: equipped.map((e) => ({ ...e })),
       updatedAt: Date.now(),
     };
-    onSaveBuilds([record, ...savedBuilds]);
-    setBuildName('');
+    if (updating) {
+      onSaveBuilds(savedBuilds.map((build) => (build.id === updating.id ? record : build)));
+    } else {
+      onSaveBuilds([record, ...savedBuilds]);
+      onUpdateDraft({ editingBuildId: record.id });
+    }
+    setBuildName(name);
     playTitleSound();
-    setNotice(`「${name}」を保存しました`);
+    setNotice(
+      updating
+        ? `「${name}」を更新しました（PT編成にも反映されます）`
+        : `「${name}」を保存しました`
+    );
   }
 
   function handleLoadBuild(b: SavedBuild) {
@@ -334,6 +359,7 @@ export function BuilderView({
       slotOffset: b.slotOffset,
       baseStats: b.baseStats ?? {},
       equipped: b.equipped.map((e) => ({ ...e, instanceId: makeUid() })),
+      editingBuildId: b.id,
     });
     playTitleSound();
     setNotice(`「${b.name}」を読み込みました`);
@@ -877,7 +903,22 @@ export function BuilderView({
             <h2 className="font-display mb-3 text-base font-semibold text-[#F8FAFC]">
               保存済み編成
             </h2>
-            <div className="mb-3 flex gap-2">
+            {editingBuild && (
+              <div className="mb-3 rounded-md border border-[#D99B26]/40 bg-[#D99B26]/10 px-3 py-2 text-[11px] leading-relaxed text-[#FDE68A]">
+                「{editingBuild.name}」を編集中です。「更新」で保存すると、参照しているPT編成にも反映されます。
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateDraft({ editingBuildId: null });
+                    setBuildName('');
+                  }}
+                  className="ml-2 cursor-pointer font-medium text-[#F8FAFC] underline underline-offset-2"
+                >
+                  編集対象を解除
+                </button>
+              </div>
+            )}
+            <div className="mb-3 flex flex-wrap gap-2">
               <input
                 type="text"
                 value={buildName}
@@ -887,12 +928,21 @@ export function BuilderView({
               />
               <button
                 type="button"
-                onClick={handleSaveBuild}
+                onClick={() => handleSaveBuild(false)}
                 className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md bg-[#D99B26] px-3 py-1.5 text-xs font-semibold text-[#0E1319] hover:bg-[#E5AA38]"
               >
                 <Save className="h-3.5 w-3.5" />
-                <span>保存</span>
+                <span>{editingBuild ? '更新' : '保存'}</span>
               </button>
+              {editingBuild && (
+                <button
+                  type="button"
+                  onClick={() => handleSaveBuild(true)}
+                  className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border border-white/15 bg-[#1B2430] px-3 py-1.5 text-xs text-[#CBD5E1] hover:border-[#D99B26]/60 hover:text-[#FDE68A]"
+                >
+                  新規として保存
+                </button>
+              )}
             </div>
             {savedBuilds.length === 0 ? (
               <p className="py-2 text-xs text-[#64748B]">保存済みの編成はありません。</p>
@@ -901,7 +951,9 @@ export function BuilderView({
                 {savedBuilds.map((b) => (
                   <div
                     key={b.id}
-                    className="flex items-center justify-between gap-2 rounded border border-white/10 bg-[#18202B] px-3 py-2"
+                    className={`flex items-center justify-between gap-2 rounded border bg-[#18202B] px-3 py-2 ${
+                      b.id === editingBuildId ? 'border-[#D99B26]/60' : 'border-white/10'
+                    }`}
                   >
                     <button
                       type="button"
@@ -932,6 +984,7 @@ export function BuilderView({
                       type="button"
                       onClick={() => {
                         onSaveBuilds(savedBuilds.filter((x) => x.id !== b.id));
+                        if (b.id === editingBuildId) onUpdateDraft({ editingBuildId: null });
                         playUnequipSound();
                       }}
                       aria-label={`${b.name}を削除`}
