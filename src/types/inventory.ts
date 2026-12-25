@@ -49,6 +49,8 @@ export interface InventoryCharacterRecord {
   npcId?: string | null;
   /** 固有NPCの形態ID */
   npcFormId?: string | null;
+  /** 魔造生物の核ID（対応: ハッピーラビット／オメガ。旧データには無い） */
+  coreId?: string | null;
   /** 素の能力値の手入力上書き（保存ビルドから引き継ぐ） */
   baseStats?: VerifiedStats;
   level: number;

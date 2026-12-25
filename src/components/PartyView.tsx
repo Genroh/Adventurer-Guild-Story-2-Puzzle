@@ -21,9 +21,14 @@ import {
   effectiveMainClassId,
   normalizeClassId,
 } from '../data/catalog';
+import { resolveCore } from '../data/cores';
 import { resolveNpc } from '../data/npcs';
 import type { PuzzleAnalysis, SavedBuild, SavedParty, VerifiedStats } from '../types';
-import { analyzeLoadout, getEntryDisplayName } from '../utils/calculator';
+import {
+  analyzeLoadout,
+  getEntryDisplayName,
+  partyTimeShortenFactor,
+} from '../utils/calculator';
 import { useItemRegistry } from '../utils/itemRegistry';
 import {
   encodePartyText,
@@ -75,7 +80,9 @@ function buildSummary(build: SavedBuild): string {
     CLASS_MAP[effectiveMainClassId(build.mainClassId, build.subClassId)]?.name ?? build.mainClassId;
   const npc = resolveNpc(build.npcId, build.npcFormId);
   const prefix = npc ? `固有NPC ${npc.npc.name} · ` : '';
-  return `${prefix}${race} / ${mainClass} Lv${build.level} · ${build.equipped.length}枠`;
+  const core =
+    build.raceId === 'homunculus' && !npc ? resolveCore(build.coreId) : undefined;
+  return `${prefix}${race}${core ? `「${core.name}」` : ''} / ${mainClass} Lv${build.level} · ${build.equipped.length}枠`;
 }
 
 interface StatRow {
@@ -352,6 +359,10 @@ export function PartyView({
               npcId: build.npcId ?? null,
               npcFormId: build.npcFormId ?? null,
               pandoraSignatures,
+              coreId: build.coreId ?? null,
+              coreNormalTitleId: build.coreNormalTitleId ?? 'none',
+              coreSuperRareId: build.coreSuperRareId ?? null,
+              coreGemModId: build.coreGemModId ?? null,
             }
           )
         : null;
@@ -571,6 +582,10 @@ export function PartyView({
       raceId: currentDraft.raceId,
       sex: currentDraft.sex ?? 'male',
       personality2Id: currentDraft.personality2Id ?? 'none',
+      coreId: currentDraft.coreId ?? null,
+      coreNormalTitleId: currentDraft.coreNormalTitleId ?? 'none',
+      coreSuperRareId: currentDraft.coreSuperRareId ?? null,
+      coreGemModId: currentDraft.coreGemModId ?? null,
       mainClassId: normalizeClassId(currentDraft.mainClassId),
       subClassId: normalizeClassId(currentDraft.subClassId),
       personalityId: currentDraft.personalityId,
@@ -670,6 +685,10 @@ export function PartyView({
         raceId: member.raceId,
         sex: member.sex,
         personality2Id: member.personality2Id,
+        coreId: member.coreId ?? null,
+        coreNormalTitleId: member.coreNormalTitleId ?? 'none',
+        coreSuperRareId: member.coreSuperRareId ?? null,
+        coreGemModId: member.coreGemModId ?? null,
         mainClassId: member.mainClassId,
         subClassId: member.subClassId,
         personalityId: member.personalityId,
@@ -907,6 +926,19 @@ export function PartyView({
               </label>
               <p className="text-xs text-[#94A3B8]">
                 {filledMembers.length}/6名 編成済み
+                {(() => {
+                  const shorten = partyTimeShortenFactor(
+                    filledMembers
+                      .map((m) => m.build)
+                      .filter((b): b is SavedBuild => Boolean(b))
+                  );
+                  return (
+                    <span className="ml-2 text-[#FDE68A]">
+                      探索時間×{shorten.factor}
+                      {shorten.labels.length > 0 && `（${shorten.labels.join(' + ')}）`}
+                    </span>
+                  );
+                })()}
                 {missingMembers.length > 0 && <span className="ml-2 text-rose-300">欠落{missingMembers.length}件</span>}
               </p>
             </div>

@@ -1,4 +1,5 @@
 import { CLASS_MAP, NORMAL_TITLE_MAP, PERSONALITY_MAP, RACE_MAP, SUPER_RARE_MAP } from '../data/catalog';
+import { CORE_MAP } from '../data/cores';
 import { NPC_MAP } from '../data/npcs';
 import type { CharacterSex, VerifiedStats } from '../types';
 import type {
@@ -115,6 +116,8 @@ export function normalizeInventoryStore(raw: unknown): NormalizeResult<Inventory
       sex,
       npcId,
       npcFormId: npcId ? asNullableString(entry.npcFormId) : null,
+      coreId:
+        typeof entry.coreId === 'string' && CORE_MAP[entry.coreId] ? entry.coreId : null,
       baseStats: normalizeBaseStats(entry.baseStats),
       level: clampInt(entry.level, 1, 999, 1),
       roleTag: asString(entry.roleTag, '未設定') || '未設定',

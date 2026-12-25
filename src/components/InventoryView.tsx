@@ -26,6 +26,7 @@ import {
   SUPER_RARE_TITLES,
 } from '../data/catalog';
 import { createInventorySampleStore } from '../data/inventoryMock';
+import { resolveCore } from '../data/cores';
 import { NPC_MAP } from '../data/npcs';
 import type { CharacterSex, ItemCategory, SavedBuild, SavedParty } from '../types';
 import type {
@@ -527,6 +528,7 @@ export function InventoryView({
         sex: b.sex,
         npcId: b.npcId ?? null,
         npcFormId: b.npcFormId ?? null,
+        coreId: b.coreId ?? null,
         baseStats: b.baseStats ? { ...b.baseStats } : undefined,
         level: b.level,
         roleTag: '未設定',
@@ -1481,6 +1483,7 @@ export function InventoryView({
                         {c.personality2Id && PERSONALITY_MAP[c.personality2Id]?.id !== 'none' ? ` · ${PERSONALITY_MAP[c.personality2Id].name}` : ''}
                         {c.sex === 'male' ? ' · 男性' : c.sex === 'female' ? ' · 女性' : ''}
                         {c.npcId ? ` · 固有NPC: ${NPC_MAP[c.npcId]?.name ?? c.npcId}` : ''}
+                        {c.coreId ? ` · 核: ${resolveCore(c.coreId)?.name ?? c.coreId}` : ''}
                         {c.baseStats ? ' · 素能力値上書きあり' : ''}
                       </p>
                     </div>

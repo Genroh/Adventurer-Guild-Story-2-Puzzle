@@ -21,6 +21,11 @@ export interface ActiveDraft {
   sex?: CharacterSex;
   /** 個性その2（旧データには無い） */
   personality2Id?: string;
+  /** 魔造生物の核ID（旧データには無い） */
+  coreId?: string | null;
+  coreNormalTitleId?: string;
+  coreSuperRareId?: string | null;
+  coreGemModId?: string | null;
   mainClassId: string;
   subClassId: string;
   personalityId: string;
@@ -72,6 +77,10 @@ export function sanitizeDraft(raw: unknown): ActiveDraft | null {
     raceId: d.raceId,
     sex: d.sex === 'male' || d.sex === 'female' || d.sex === 'unknown' ? d.sex : undefined,
     personality2Id: typeof d.personality2Id === 'string' ? d.personality2Id : undefined,
+    coreId: typeof d.coreId === 'string' ? d.coreId : null,
+    coreNormalTitleId: typeof d.coreNormalTitleId === 'string' ? d.coreNormalTitleId : undefined,
+    coreSuperRareId: typeof d.coreSuperRareId === 'string' ? d.coreSuperRareId : null,
+    coreGemModId: typeof d.coreGemModId === 'string' ? d.coreGemModId : null,
     // マスター職は現職・前職が同系統の時に導出するため、旧 `*_master` は系統IDへ戻す。
     mainClassId: normalizeClassId(d.mainClassId),
     subClassId: normalizeClassId(d.subClassId),

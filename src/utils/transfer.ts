@@ -31,6 +31,7 @@ import {
   effectiveMainClassId,
   normalizeClassId,
 } from '../data/catalog';
+import { CORE_MAP, resolveCore } from '../data/cores';
 import { NPCS, resolveNpc } from '../data/npcs';
 import { getEquipmentSignature } from './calculator';
 import type {
@@ -68,6 +69,11 @@ export interface TransferBuildData {
   baseStats: VerifiedStats;
   /** 行動率（任意項目。旧形式コードには無い＝未設定として取り込む） */
   actionRates?: ActionRates;
+  /** 魔造生物の核（任意項目。旧形式コードには無い＝核未選択として取り込む） */
+  coreId?: string | null;
+  coreNormalTitleId?: string;
+  coreSuperRareId?: string | null;
+  coreGemModId?: string | null;
   equipped: TransferEquippedEntry[];
 }
 
@@ -168,6 +174,14 @@ export function transferBuildFromSaved(build: SavedBuild): TransferBuildData {
     slotOffset: build.slotOffset,
     baseStats: { ...(build.baseStats ?? {}) },
     ...(build.actionRates ? { actionRates: { ...build.actionRates } } : {}),
+    ...(build.coreId
+      ? {
+          coreId: build.coreId,
+          coreNormalTitleId: build.coreNormalTitleId ?? 'none',
+          coreSuperRareId: build.coreSuperRareId ?? null,
+          coreGemModId: build.coreGemModId ?? null,
+        }
+      : {}),
     equipped: build.equipped.map((e) => ({
       itemId: e.itemId,
       normalTitleId: e.normalTitleId,
@@ -197,7 +211,8 @@ export function buildHeadingLine(build: TransferBuildData): string {
   const personality2 = PERSONALITY2_MAP[build.personality2Id];
   const sexLabel =
     race && race.sexes.length > 1 ? `（${build.sex === 'female' ? '女性' : '男性'}）` : '';
-  return `【${race?.name ?? build.raceId}${sexLabel} Lv${build.level} / 現職:${mainName} / 前職:${subName} / 個性:${personality?.name ?? build.personalityId}${
+  const core = build.raceId === 'homunculus' ? resolveCore(build.coreId) : undefined;
+  return `【${race?.name ?? build.raceId}${core ? `「${core.name}」` : ''}${sexLabel} Lv${build.level} / 現職:${mainName} / 前職:${subName} / 個性:${personality?.name ?? build.personalityId}${
     personality2 && personality2.id !== 'none' ? ` / 個性その2:${personality2.name}` : ''
   }】`;
 }
@@ -234,7 +249,7 @@ function collectDefinitions(
   const defs = new Map<string, TransferItemDefinition>();
   for (const build of builds) {
     for (const entry of build.equipped) {
-      for (const id of [entry.itemId, entry.gemModId]) {
+      for (const id of [entry.itemId, entry.gemModId, build.coreGemModId]) {
         if (!id || defs.has(id)) continue;
         const item = ctx.itemMap[id];
         if (!item) continue; // 欠落装備はIDだけ残し、取り込み側でエラー表示される
@@ -573,6 +588,46 @@ function validateBuild(
     if (Object.keys(parsed).length > 0) actionRates = parsed;
   }
 
+  // 魔造生物の核（任意項目。未知IDはエラー、魔造生物以外では警告して無効化）
+  let coreId: string | null = null;
+  let coreNormalTitleId = 'none';
+  let coreSuperRareId: string | null = null;
+  let coreGemModId: string | null = null;
+  if (raw.coreId !== undefined && raw.coreId !== null) {
+    if (typeof raw.coreId !== 'string' || !CORE_MAP[raw.coreId]) {
+      errors.push(`${where}: 未知の核ID「${String(raw.coreId)}」`);
+      return { build: null };
+    }
+    coreId = raw.coreId;
+  }
+  if (raw.coreNormalTitleId !== undefined) {
+    if (typeof raw.coreNormalTitleId !== 'string' || !NORMAL_TITLE_MAP[raw.coreNormalTitleId]) {
+      errors.push(`${where}: 未知の核の通常称号ID「${String(raw.coreNormalTitleId)}」`);
+      return { build: null };
+    }
+    coreNormalTitleId = raw.coreNormalTitleId;
+  }
+  if (raw.coreSuperRareId !== undefined && raw.coreSuperRareId !== null) {
+    if (typeof raw.coreSuperRareId !== 'string' || !SUPER_RARE_MAP[raw.coreSuperRareId]) {
+      errors.push(`${where}: 未知の核の超レアID「${String(raw.coreSuperRareId)}」`);
+      return { build: null };
+    }
+    coreSuperRareId = raw.coreSuperRareId;
+  }
+  if (raw.coreGemModId !== undefined && raw.coreGemModId !== null) {
+    if (typeof raw.coreGemModId !== 'string' || !raw.coreGemModId) {
+      errors.push(`${where}: 核の宝石改造IDが不正です`);
+      return { build: null };
+    }
+    coreGemModId = raw.coreGemModId;
+  }
+  if (coreId && (npcResolved || raceId !== 'homunculus')) {
+    warnings.push(`${where}: 魔造生物以外のため核を無効化します`);
+    coreId = null;
+    coreSuperRareId = null;
+    coreGemModId = null;
+  }
+
   if (!Array.isArray(raw.equipped)) {
     errors.push(`${where}: 装備一覧が配列ではありません`);
     return { build: null };
@@ -652,6 +707,9 @@ function validateBuild(
       slotOffset: raw.slotOffset,
       baseStats: baseStats as VerifiedStats,
       ...(actionRates ? { actionRates } : {}),
+      ...(coreId
+        ? { coreId, coreNormalTitleId, coreSuperRareId, coreGemModId }
+        : {}),
       equipped,
     },
   };
@@ -678,6 +736,12 @@ function planItemImport(
       addRef(entry.itemId, false);
       if (entry.gemModId) addRef(entry.gemModId, true);
     });
+    if (build.coreGemModId) {
+      const ref = referenced.get(build.coreGemModId) ?? { asGem: false, labels: [] };
+      ref.asGem = true;
+      ref.labels.push(`「${build.name}」核の宝石改造`);
+      referenced.set(build.coreGemModId, ref);
+    }
   }
 
   const definitions = new Map<string, TransferItemDefinition>();
@@ -795,6 +859,9 @@ function planItemImport(
       for (const entry of build.equipped) {
         entry.itemId = remap.get(entry.itemId) ?? entry.itemId;
         if (entry.gemModId) entry.gemModId = remap.get(entry.gemModId) ?? entry.gemModId;
+      }
+      if (build.coreGemModId) {
+        build.coreGemModId = remap.get(build.coreGemModId) ?? build.coreGemModId;
       }
     }
   }

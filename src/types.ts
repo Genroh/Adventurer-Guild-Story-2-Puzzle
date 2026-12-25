@@ -186,6 +186,27 @@ export interface Personality2Def {
 }
 
 /**
+ * 魔造生物の核（先行対応: ハッピーラビット／オメガ。他核は未対応）。
+ * 基本能力値補正は個性その2・装備等と同じ補正枠（±10上限）へ入る。
+ * 固定個性は個性その1の代わり（魔造生物は個性その1を付けられない）。
+ */
+export interface CoreDef {
+  id: string;
+  name: string;
+  /** 基本能力値補正（Wiki「魔造生物データ」） */
+  baseCorrection: Record<BasicStatKey, number>;
+  /** 固定個性の名前（スキル一覧にも [個性] として含まれる） */
+  personalities: string[];
+  skills: SkillEntry[];
+  /** 探索時間短縮倍率（脱兎3/4など。無ければ未設定） */
+  timeShortenFactor?: number;
+  /** ゴーレム（ゴーレム改造対象。改造自体は未対応） */
+  isGolem?: boolean;
+  note: string;
+  sourceUrl: string;
+}
+
+/**
  * 固有NPCの固定装備（外せない固有枠）。
  * 装備可能数は消費せず、能力値・基本能力値補正・スキルだけが計算へ入る。
  * category があるもの（伝説のエクスカリバー・宝石類など）は装備区分倍率の対象。
@@ -252,6 +273,8 @@ export interface SlotBreakdown {
   }[];
   /** 固有NPCの固定スキルによる枠増減（[+N]/[-N]アイテム装備可能数。重複無効分は除く） */
   npcBonus?: number;
+  /** 魔造生物の核スキルによる枠増減（[+N]/[半減]/[2.0倍]アイテム装備可能数） */
+  coreBonus?: number;
   /** [半減]アイテム装備可能数でLv基本枠が半減しているか */
   slotHalf?: boolean;
   total: number;
@@ -407,6 +430,8 @@ export interface PuzzleAnalysis {
     personality: SkillOccurrence[];
     /** 固有NPCの固定装備スキル（Lv未到達分は locked） */
     npc: SkillOccurrence[];
+    /** 魔造生物の核スキル（Lv未到達分は locked） */
+    core: SkillOccurrence[];
   };
   /** 固有NPC編成時の情報（通常キャラでは undefined） */
   npcInfo?: {
@@ -417,6 +442,16 @@ export interface PuzzleAnalysis {
     maxLv: number;
     fixedItemNames: string[];
     /** Lv未到達で未発動の固有スキル */
+    lockedSkills: SkillOccurrence[];
+    notes: string[];
+  };
+  /** 魔造生物の核編成時の情報（核未選択では undefined） */
+  coreInfo?: {
+    coreId: string;
+    name: string;
+    /** 探索時間短縮倍率（脱兎など。本人のみ） */
+    timeShortenFactor?: number;
+    /** Lv未到達で未発動の核スキル */
     lockedSkills: SkillOccurrence[];
     notes: string[];
   };
@@ -457,6 +492,14 @@ export interface SavedBuild {
   baseStats?: VerifiedStats;
   /** 行動率（旧データには無い。未設定は既定値） */
   actionRates?: ActionRates;
+  /** 魔造生物の核ID（旧データ・核未選択では未設定） */
+  coreId?: string | null;
+  /** 核アイテムの通常称号ID（宝石改造の効果にのみ影響） */
+  coreNormalTitleId?: string;
+  /** 核アイテムの超レア称号ID（スキル追加＋宝石改造2倍） */
+  coreSuperRareId?: string | null;
+  /** 核への宝石改造（装備枠を消費しない+1枠） */
+  coreGemModId?: string | null;
   equipped: EquippedEntry[];
   updatedAt: number;
 }

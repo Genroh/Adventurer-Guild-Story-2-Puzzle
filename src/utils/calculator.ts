@@ -9,6 +9,7 @@ import {
   effectiveMainClassId,
   normalizeClassId,
 } from '../data/catalog';
+import { resolveCore } from '../data/cores';
 import { resolveNpc, skillRequiredLv } from '../data/npcs';
 import type {
   AdditionalDamageInfo,
@@ -223,7 +224,8 @@ export function computeSlotBreakdown(
   personalityId: string,
   level: number,
   slotOffset: number,
-  npcSlotSkills: SkillEntry[] = []
+  npcSlotSkills: SkillEntry[] = [],
+  coreSlotSkills: SkillEntry[] = []
 ): SlotBreakdown {
   const race = RACE_MAP[raceId];
   // マスター職は現職と前職が同系統（同職転職）の時だけ。前職は通常職として扱う。
@@ -290,7 +292,31 @@ export function computeSlotBreakdown(
     if (!Number.isFinite(value) || value === 0) continue;
     npcBonus += value > 0 ? applySlotBonus(value, `固有NPC ${skill.label}`) : value;
   }
-  const effectiveLevelSlots = slotHalf ? Math.ceil(levelSlots / 2) : levelSlots;
+  // 魔造生物の核スキル: [半減]/[2.0倍]はLv基本枠へ、[+N]は同値重複ルールで加算。
+  // 例: オメガLv99・戦士才能 = 才能枠22×2 + [+4] = 48枠（Wikiキャラメイク例と一致）。
+  // ハッピーラビットは [半減] + [+4]。
+  let coreBonus = 0;
+  let coreSlotMult = 1;
+  for (const skill of coreSlotSkills) {
+    if (skill.label === '[半減]アイテム装備可能数') {
+      slotHalf = true;
+      continue;
+    }
+    const multMatch = skill.label.match(/^\[(\d+(?:\.\d+)?)倍\]アイテム装備可能数$/);
+    if (multMatch) {
+      coreSlotMult *= Number(multMatch[1]);
+      continue;
+    }
+    const m = skill.label.match(/^\[([+-]\d+)\]アイテム装備可能数$/);
+    if (!m) continue;
+    const value = Number(m[1]);
+    if (!Number.isFinite(value) || value === 0) continue;
+    coreBonus += value > 0 ? applySlotBonus(value, `核 ${skill.label}`) : value;
+  }
+  const multipliedLevelSlots = Math.floor(levelSlots * coreSlotMult);
+  const effectiveLevelSlots = slotHalf
+    ? Math.ceil(multipliedLevelSlots / 2)
+    : multipliedLevelSlots;
 
   const total = Math.max(
     1,
@@ -300,6 +326,7 @@ export function computeSlotBreakdown(
       subClassBonus +
       personalityBonus +
       npcBonus +
+      coreBonus +
       manualOffset
   );
 
@@ -315,6 +342,7 @@ export function computeSlotBreakdown(
     manualOffset,
     duplicateSlotBonuses,
     npcBonus,
+    coreBonus,
     slotHalf,
     total,
   };
@@ -610,6 +638,11 @@ interface CharacterContext {
   subCls: ClassDef | undefined;
   level: number;
   personality2Id: string;
+  /** 魔造生物の核の基本能力値補正（補正枠±10へ入る） */
+  coreCorrection?: Partial<Record<BasicStatKey, number>>;
+  /** 核への宝石改造分（称号・超レア適用済み。装備区分・アイテム倍率は受けない） */
+  coreGemStats?: VerifiedStats;
+  coreName?: string;
 }
 
 interface JobSkillEffects {
@@ -1193,6 +1226,19 @@ function computeAllStats(
       continue;
     }
 
+    // [N/M]能力値（全体倍率。例: オメガ [2/3]最大HP）。「◯に強い」等の耐性は対象外
+    const fractionMultMatch = label.match(/^\[(\d+)\/(\d+)\](.+)$/);
+    if (fractionMultMatch) {
+      const statKey = SKILL_STAT_NAME_MAP[(fractionMultMatch[3] ?? '').trim()];
+      const factor = Number(fractionMultMatch[1]) / Number(fractionMultMatch[2]);
+      if (statKey && Number.isFinite(factor) && factor > 0) {
+        if (statKey === 'hits') hitsBaseMult *= factor;
+        else totalMult[statKey] *= factor;
+        modifiersByStat[statKey].push({ kind: 'totalMult', label, amount: factor });
+        continue;
+      }
+    }
+
     // [X倍]能力値（全体倍率）。威力系（魔法威力・必殺威力等）は対象外
     const totalMultMatch = label.match(/^\[(\d+(?:\.\d+)?)倍\](.+)$/);
     if (totalMultMatch) {
@@ -1360,6 +1406,18 @@ function computeAllStats(
     }
   }
 
+  // 核への宝石改造: 装備枠を消費せず、装備区分倍率・アイテム能力値倍率・
+  // 同一アイテムペナルティを受けない（Wiki「魔造生物データ」: 装備倍率の影響なし）。
+  // 基本能力値は補正枠（±10）へ、戦闘能力値は装備分へそのまま加算する。
+  if (char.coreGemStats) {
+    for (const k of STAT_KEYS) {
+      const val = char.coreGemStats[k];
+      if (val === undefined || val === 0) continue;
+      rawEquipStats[k] += val;
+      equipTotal[k] += k === 'hits' ? roundItemHits(val) : val;
+    }
+  }
+
   for (const k of COMBAT_STAT_KEYS) {
     for (const lbl of equipMultUsedLabels.get(k) ?? []) {
       modifiersByStat[k].push({ kind: 'equipMult', label: lbl });
@@ -1407,7 +1465,8 @@ function computeAllStats(
   const basicManual: Partial<Record<BasicStatKey, number>> = {};
   for (const k of BASIC_KEYS) {
     grownBase[k] = raceBase[k] + 10;
-    correctionRaw[k] = (personality2?.bonus[k] ?? 0) + equipTotal[k];
+    correctionRaw[k] =
+      (personality2?.bonus[k] ?? 0) + (char.coreCorrection?.[k] ?? 0) + equipTotal[k];
     correction[k] = Math.max(-10, Math.min(10, correctionRaw[k]));
     const manual = baseStats?.[k];
     if (typeof manual === 'number' && Number.isFinite(manual) && manual > 0) {
@@ -1695,7 +1754,9 @@ function computeAllStats(
   ];
   if (char.race.id === 'homunculus') {
     characterNotes.push(
-      '魔造生物は共通スキル・基本能力値ALL5・成長1.4倍で計算しています。核ごとの個別補正・スキルは未対応です。'
+      char.coreName
+        ? `魔造生物「${char.coreName}」の核補正・固定個性・スキルを反映しています（対応核: ハッピーラビット／オメガ。他の核は未対応）。個性その1は付けられないため無効です。`
+        : '魔造生物は共通スキル・基本能力値ALL5・成長1.4倍で計算しています。核未選択のため核ごとの個別補正・スキルは未反映です（対応核: ハッピーラビット／オメガ）。'
     );
     if (char.level >= 99) {
       characterNotes.push('[魔造Lv99]完成体によりLv依存式1.2倍・装備枠はLv120相当で計算しています。');
@@ -1751,6 +1812,14 @@ export interface AnalyzeOptions {
    * 固有NPCの固定装備は対象外。
    */
   pandoraSignatures?: ReadonlySet<string>;
+  /** 魔造生物の核ID（種族が魔造生物の時のみ有効。対応: ハッピーラビット／オメガ） */
+  coreId?: string | null;
+  /** 核アイテムの通常称号ID（宝石改造の効果にのみ影響） */
+  coreNormalTitleId?: string;
+  /** 核アイテムの超レア称号ID（スキル追加＋宝石改造2倍） */
+  coreSuperRareId?: string | null;
+  /** 核への宝石改造ID（装備枠を消費しない+1枠） */
+  coreGemModId?: string | null;
 }
 
 /** スキル値の取得（value未設定時はラベルの先頭数値から読む） */
@@ -1839,15 +1908,26 @@ export function analyzeLoadout(
   // 現職・前職は転職後の編成を試せるよう引数をそのまま使う。
   const npcResolved = resolveNpc(options.npcId, options.npcFormId);
   const effectiveRaceId = npcResolved ? npcResolved.form.raceId : raceId;
+  // 魔造生物の核（NPC編成時は対象外。ケルベロスはNPC扱いのまま）
+  const core =
+    !npcResolved && effectiveRaceId === 'homunculus'
+      ? resolveCore(options.coreId)
+      : undefined;
   const effectiveLevel = npcResolved
     ? Math.max(1, Math.min(level, npcResolved.form.maxLv))
-    : level;
+    : effectiveRaceId === 'homunculus'
+      ? Math.max(1, Math.min(level, 99))
+      : level;
   const race = RACE_MAP[effectiveRaceId] ?? RACE_MAP['human'];
   // マスター職は現職と前職が同系統（同職転職）の時だけ成立する。
   // 旧データの `*_master` 単独指定は通常職として扱い、前職も通常職に正規化する。
   const mainCls = CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)];
   const subCls = CLASS_MAP[normalizeClassId(subClassId)];
-  const personality = npcResolved ? undefined : PERSONALITY_MAP[personalityId];
+  // 魔造生物は個性その1を付けられない（Wiki「魔造生物データ」。個性その2は可）
+  const personality =
+    npcResolved || effectiveRaceId === 'homunculus'
+      ? undefined
+      : PERSONALITY_MAP[personalityId];
 
   // 1. 種族・現職・前職・個性・装備（超レア称号含む）のスキルを収集。
   //    宝石改造のスキルは引き継がれないため対象外。
@@ -1858,6 +1938,7 @@ export function analyzeLoadout(
     subClass: [],
     personality: [],
     npc: [],
+    core: [],
   };
   const entrySkillStatuses: Record<string, SkillOccurrence[]> = {};
   const allOccurrences: SkillOccurrence[] = [];
@@ -1913,6 +1994,36 @@ export function analyzeLoadout(
         characterSkillStatuses.npc.push(occ);
         if (!locked) allOccurrences.push(occ);
       }
+    }
+  }
+
+  // 魔造生物の核スキル＋核の超レア称号スキル。Lv依存は到達Lvでのみ有効化。
+  if (core) {
+    const coreSkills: { skill: SkillEntry; source: string }[] = core.skills.map(
+      (skill) => ({ skill, source: `核「${core.name}」` })
+    );
+    const coreSr = options.coreSuperRareId
+      ? SUPER_RARE_MAP[options.coreSuperRareId]
+      : undefined;
+    if (coreSr) {
+      for (const skill of coreSr.skills) {
+        coreSkills.push({ skill, source: `核の超レア「${coreSr.name}」${core.name}` });
+      }
+    }
+    for (const { skill, source } of coreSkills) {
+      const requiredLv = skillRequiredLv(skill.label);
+      const locked = requiredLv !== undefined && effectiveLevel < requiredLv;
+      const occ: SkillOccurrence = {
+        label: skill.label,
+        group: skill.group,
+        value: skill.value,
+        sourceName: source,
+        isDuplicate: false,
+        locked,
+        requiredLv,
+      };
+      characterSkillStatuses.core.push(occ);
+      if (!locked) allOccurrences.push(occ);
     }
   }
 
@@ -2027,10 +2138,11 @@ export function analyzeLoadout(
     effectiveRaceId,
     mainClassId,
     subClassId,
-    npcResolved ? 'none' : personalityId,
+    npcResolved || effectiveRaceId === 'homunculus' ? 'none' : personalityId,
     effectiveLevel,
     slotOffset,
-    npcSlotSkills
+    npcSlotSkills,
+    core ? core.skills : []
   );
   // NPCの性別は種族の性別選択肢に無くても固定（例: 女性サイボーグのリリーナ、
   // 男性天狗のクラマ、性別不明のセッタ／ケルベロス）。装備制限もこの性別で判定する。
@@ -2049,6 +2161,30 @@ export function analyzeLoadout(
     skills: [],
     note: '',
   };
+  // 核への宝石改造分: 本体性能は無く、宝石分へ通常称号（戦闘能力値のみ）と
+  // 超レア2倍がかかる（Wiki: 通常称号は宝石改造にのみ影響、装備倍率は1.0固定）。
+  const coreGemStats = core
+    ? computeEntryStats(
+        {
+          instanceId: 'core',
+          itemId: '__core__',
+          normalTitleId: options.coreNormalTitleId ?? 'none',
+          superRareId: options.coreSuperRareId ?? null,
+          gemModId: options.coreGemModId ?? null,
+        },
+        {
+          ...itemMap,
+          __core__: {
+            id: '__core__',
+            name: core.name,
+            category: 'その他',
+            sourceNote: '魔造生物の核',
+            stats: {},
+            skills: [],
+          },
+        }
+      )
+    : undefined;
   const computed = computeAllStats(
     equipped,
     itemMap,
@@ -2062,6 +2198,9 @@ export function analyzeLoadout(
       subCls: subCls && subCls.lineId !== 'none' ? subCls : undefined,
       level: effectiveLevel,
       personality2Id: npcResolved ? 'none' : options.personality2Id ?? 'none',
+      coreCorrection: core?.baseCorrection,
+      coreGemStats,
+      coreName: core?.name,
     },
     npcResolved ? npcResolved.form.fixedItems : [],
     options.pandoraSignatures ?? new Set()
@@ -2081,6 +2220,15 @@ export function analyzeLoadout(
   // 本人分は経験値倍率へ反映する（他メンバーへの波及は既存のPT全体効果と同じく未反映）。
   if (activeSkills.some((sk) => sk.label === '[王道Lv100]先導者')) {
     expMultFactor *= 1.2;
+  }
+  // 核由来の[修道者Lv30]人徳（ハッピーラビット）: PT全体の経験値1.3倍。
+  // 本人分へ反映する（他メンバーへの波及は既存のPT全体効果と同じく未反映）。
+  // 現職修道者の人徳と重なる場合は高い方のみ（職業スキル側で合流済みのため二重にしない）。
+  if (
+    activeSkills.some((sk) => sk.label === '[修道者Lv30]人徳(経験1.3倍)') &&
+    !(mainCls?.lineId === 'monk' && effectiveLevel >= 30)
+  ) {
+    expMultFactor *= 1.3;
   }
   // 職業スキル由来のパーティ倍率（人徳/修行・栄華/搾取）は高い方のみ合流
   expMultFactor *= computed.jobExpPartyMult;
@@ -2106,6 +2254,8 @@ export function analyzeLoadout(
     warnings.push(
       `${npcResolved.npc.name}のLv上限は${npcResolved.form.maxLv}です（現在Lv${level}）。上限Lvで計算しています。`
     );
+  } else if (!npcResolved && effectiveRaceId === 'homunculus' && level > 99) {
+    warnings.push(`魔造生物のLv上限は99です（現在Lv${level}）。上限Lvで計算しています。`);
   } else if (!npcResolved && race && level > race.maxLv) {
     warnings.push(`${race.name}のLv上限は${race.maxLv}です（現在Lv${level}）。`);
   }
@@ -2178,8 +2328,61 @@ export function analyzeLoadout(
           notes: [npcResolved.form.note],
         }
       : undefined,
+    coreInfo: core
+      ? {
+          coreId: core.id,
+          name: core.name,
+          timeShortenFactor: core.timeShortenFactor,
+          lockedSkills: characterSkillStatuses.core.filter((o) => o.locked),
+          notes: [core.note],
+        }
+      : undefined,
     warnings,
     usedSlots: equipped.length,
     slotBreakdown,
   };
+}
+
+/**
+ * PT全体の探索時間短縮倍率（仮計算。周回日程の試算用）。
+ * - [戦術]脱兎（ハッピーラビット）: 3/4。複数いても重ならない
+ * - [忍者Lv15]隠密: 現職忍者Lv15以上で4/5、同職転職（マスター）で3/4。
+ *   複数いても最も強い1件のみ（マスターがいる場合、通常隠密は無効）
+ * - 併用で 3/4×4/5=3/5、マスター併用で 3/4×3/4=9/16（Wiki「ハッピーラビット」）
+ * ゲオルグ同行3/4・ゴーレム改造ステルス等は未反映。
+ */
+export function partyTimeShortenFactor(
+  members: {
+    raceId: string;
+    coreId?: string | null;
+    mainClassId: string;
+    subClassId: string;
+    level: number;
+    npcId?: string | null;
+  }[]
+): { factor: number; labels: string[] } {
+  let factor = 1;
+  const labels: string[] = [];
+  const hasDatto = members.some(
+    (m) =>
+      !m.npcId &&
+      m.raceId === 'homunculus' &&
+      resolveCore(m.coreId)?.timeShortenFactor !== undefined
+  );
+  if (hasDatto) {
+    factor *= 0.75;
+    labels.push('[戦術]脱兎 3/4');
+  }
+  let onmitsu: number | undefined;
+  for (const m of members) {
+    if (normalizeClassId(m.mainClassId) !== 'ninja' || m.level < 15) continue;
+    const master = normalizeClassId(m.subClassId) === 'ninja';
+    const f = master ? 0.75 : 0.8;
+    if (onmitsu === undefined || f < onmitsu) onmitsu = f;
+  }
+  if (onmitsu !== undefined) {
+    factor *= onmitsu;
+    labels.push(onmitsu === 0.75 ? '[忍者マスターLv15]隠密 3/4' : '[忍者Lv15]隠密 4/5');
+  }
+  return { factor: Number(factor.toFixed(4)), labels };
 }

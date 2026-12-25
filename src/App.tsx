@@ -97,6 +97,16 @@ export default function App() {
   const [personality2Id, setPersonality2Id] = useState(
     initialDraft?.personality2Id ?? DEFAULT_TEMPLATE.personality2Id ?? 'none'
   );
+  const [coreId, setCoreId] = useState<string | null>(initialDraft?.coreId ?? null);
+  const [coreNormalTitleId, setCoreNormalTitleId] = useState(
+    initialDraft?.coreNormalTitleId ?? 'none'
+  );
+  const [coreSuperRareId, setCoreSuperRareId] = useState<string | null>(
+    initialDraft?.coreSuperRareId ?? null
+  );
+  const [coreGemModId, setCoreGemModId] = useState<string | null>(
+    initialDraft?.coreGemModId ?? null
+  );
   const [level, setLevel] = useState(initialDraft?.level ?? DEFAULT_TEMPLATE.level);
   const [slotOffset, setSlotOffset] = useState(
     initialDraft?.slotOffset ?? DEFAULT_TEMPLATE.slotOffset
@@ -117,6 +127,10 @@ export default function App() {
       raceId,
       sex,
       personality2Id,
+      coreId,
+      coreNormalTitleId,
+      coreSuperRareId,
+      coreGemModId,
       mainClassId,
       subClassId,
       personalityId,
@@ -127,7 +141,7 @@ export default function App() {
       editingBuildId,
     });
     setSaveStatus(ok ? 'saved' : 'error');
-  }, [npcId, npcFormId, raceId, sex, personality2Id, mainClassId, subClassId, personalityId, level, slotOffset, baseStats, equipped, editingBuildId]);
+  }, [npcId, npcFormId, raceId, sex, personality2Id, coreId, coreNormalTitleId, coreSuperRareId, coreGemModId, mainClassId, subClassId, personalityId, level, slotOffset, baseStats, equipped, editingBuildId]);
 
   const handleRegistryChange = useCallback((registry: ItemRegistryData) => {
     setSaveStatus(saveItemRegistry(registry) ? 'saved' : 'error');
@@ -139,6 +153,10 @@ export default function App() {
     raceId?: string;
     sex?: CharacterSex;
     personality2Id?: string;
+    coreId?: string | null;
+    coreNormalTitleId?: string;
+    coreSuperRareId?: string | null;
+    coreGemModId?: string | null;
     mainClassId?: string;
     subClassId?: string;
     personalityId?: string;
@@ -153,6 +171,10 @@ export default function App() {
     if (patch.raceId !== undefined) setRaceId(patch.raceId);
     if (patch.sex !== undefined) setSex(patch.sex);
     if (patch.personality2Id !== undefined) setPersonality2Id(patch.personality2Id);
+    if (patch.coreId !== undefined) setCoreId(patch.coreId);
+    if (patch.coreNormalTitleId !== undefined) setCoreNormalTitleId(patch.coreNormalTitleId);
+    if (patch.coreSuperRareId !== undefined) setCoreSuperRareId(patch.coreSuperRareId);
+    if (patch.coreGemModId !== undefined) setCoreGemModId(patch.coreGemModId);
     if (patch.mainClassId !== undefined) setMainClassId(patch.mainClassId);
     if (patch.subClassId !== undefined) setSubClassId(patch.subClassId);
     if (patch.personalityId !== undefined) setPersonalityId(patch.personalityId);
@@ -169,6 +191,10 @@ export default function App() {
     setRaceId('human');
     setSex('male');
     setPersonality2Id('none');
+    setCoreId(null);
+    setCoreNormalTitleId('none');
+    setCoreSuperRareId(null);
+    setCoreGemModId(null);
     setMainClassId('warrior');
     setSubClassId('none');
     setPersonalityId('none');
@@ -204,6 +230,10 @@ export default function App() {
       raceId: build.raceId,
       sex: build.sex ?? 'male',
       personality2Id: build.personality2Id ?? 'none',
+      coreId: build.coreId ?? null,
+      coreNormalTitleId: build.coreNormalTitleId ?? 'none',
+      coreSuperRareId: build.coreSuperRareId ?? null,
+      coreGemModId: build.coreGemModId ?? null,
       mainClassId: build.mainClassId,
       subClassId: build.subClassId,
       personalityId: build.personalityId,
@@ -223,6 +253,10 @@ export default function App() {
     raceId,
     sex,
     personality2Id,
+    coreId,
+    coreNormalTitleId,
+    coreSuperRareId,
+    coreGemModId,
     mainClassId,
     subClassId,
     personalityId,
@@ -253,6 +287,10 @@ export default function App() {
             raceId={raceId}
             sex={sex}
             personality2Id={personality2Id}
+            coreId={coreId}
+            coreNormalTitleId={coreNormalTitleId}
+            coreSuperRareId={coreSuperRareId}
+            coreGemModId={coreGemModId}
             mainClassId={mainClassId}
             subClassId={subClassId}
             personalityId={personalityId}
@@ -291,7 +329,7 @@ export default function App() {
 
         {view === 'dungeon' && <DungeonView />}
 
-        {view === 'scheduler' && <SchedulerView savedParties={savedParties} />}
+        {view === 'scheduler' && <SchedulerView savedParties={savedParties} savedBuilds={savedBuilds} />}
 
         {view === 'titles' && <TitlesView />}
 

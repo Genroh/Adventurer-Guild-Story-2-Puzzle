@@ -32,6 +32,7 @@ import {
   isMasterPair,
   normalizeClassId,
 } from '../data/catalog';
+import { CORES, resolveCore } from '../data/cores';
 import { NPCS, resolveNpc } from '../data/npcs';
 import type {
   CharacterSex,
@@ -97,6 +98,10 @@ interface BuilderViewProps {
   raceId: string;
   sex: CharacterSex;
   personality2Id: string;
+  coreId: string | null;
+  coreNormalTitleId: string;
+  coreSuperRareId: string | null;
+  coreGemModId: string | null;
   mainClassId: string;
   subClassId: string;
   personalityId: string;
@@ -114,6 +119,10 @@ interface BuilderViewProps {
     raceId?: string;
     sex?: CharacterSex;
     personality2Id?: string;
+    coreId?: string | null;
+    coreNormalTitleId?: string;
+    coreSuperRareId?: string | null;
+    coreGemModId?: string | null;
     mainClassId?: string;
     subClassId?: string;
     personalityId?: string;
@@ -167,6 +176,10 @@ export function BuilderView({
   raceId,
   sex,
   personality2Id,
+  coreId,
+  coreNormalTitleId,
+  coreSuperRareId,
+  coreGemModId,
   mainClassId,
   subClassId,
   personalityId,
@@ -255,9 +268,19 @@ export function BuilderView({
         equipped,
         itemMap,
         baseStats,
-        { sex, personality2Id, npcId, npcFormId, pandoraSignatures }
+        {
+          sex,
+          personality2Id,
+          npcId,
+          npcFormId,
+          pandoraSignatures,
+          coreId,
+          coreNormalTitleId,
+          coreSuperRareId,
+          coreGemModId,
+        }
       ),
-    [npcId, npcFormId, raceId, sex, personality2Id, mainClassId, subClassId, personalityId, level, slotOffset, equipped, itemMap, baseStats, pandoraSignatures]
+    [npcId, npcFormId, raceId, sex, personality2Id, coreId, coreNormalTitleId, coreSuperRareId, coreGemModId, mainClassId, subClassId, personalityId, level, slotOffset, equipped, itemMap, baseStats, pandoraSignatures]
   );
 
   const maxSlots = analysis.slotBreakdown.total;
@@ -323,6 +346,10 @@ export function BuilderView({
       raceId: tpl.raceId,
       sex: tpl.sex ?? 'male',
       personality2Id: tpl.personality2Id ?? 'none',
+      coreId: null,
+      coreNormalTitleId: 'none',
+      coreSuperRareId: null,
+      coreGemModId: null,
       mainClassId: tpl.mainClassId,
       subClassId: tpl.subClassId,
       personalityId: tpl.personalityId,
@@ -351,6 +378,10 @@ export function BuilderView({
       raceId,
       sex,
       personality2Id,
+      coreId: raceId === 'homunculus' && !npcResolved ? coreId : null,
+      coreNormalTitleId,
+      coreSuperRareId,
+      coreGemModId,
       mainClassId: normalizeClassId(mainClassId),
       subClassId: normalizeClassId(subClassId),
       personalityId,
@@ -382,6 +413,10 @@ export function BuilderView({
       raceId: b.raceId,
       sex: b.sex ?? 'male',
       personality2Id: b.personality2Id ?? 'none',
+      coreId: b.coreId ?? null,
+      coreNormalTitleId: b.coreNormalTitleId ?? 'none',
+      coreSuperRareId: b.coreSuperRareId ?? null,
+      coreGemModId: b.coreGemModId ?? null,
       mainClassId: normalizeClassId(b.mainClassId),
       subClassId: normalizeClassId(b.subClassId),
       personalityId: b.personalityId,
@@ -454,7 +489,7 @@ export function BuilderView({
     const lines = [
       npcResolved
         ? `【固有NPC ${npcResolved.npc.name}（${npcResolved.form.label}） ${currentRace.name} Lv${level}/${npcResolved.form.maxLv} / 現職:${CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name} / 前職:${CLASS_MAP[normalizeClassId(subClassId)]?.name}】`
-        : `【${currentRace.name}${currentRace.sexes.length > 1 ? `（${sex === 'female' ? '女性' : '男性'}）` : ''} Lv${level} / 現職:${CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name} / 前職:${CLASS_MAP[normalizeClassId(subClassId)]?.name} / 個性:${currentPersonality.name}${currentPersonality2 && currentPersonality2.id !== 'none' ? ` / 個性その2:${currentPersonality2.name}` : ''}】`,
+        : `【${currentRace.name}${analysis.coreInfo ? `「${analysis.coreInfo.name}」` : ''}${currentRace.sexes.length > 1 ? `（${sex === 'female' ? '女性' : '男性'}）` : ''} Lv${level} / 現職:${CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name} / 前職:${CLASS_MAP[normalizeClassId(subClassId)]?.name} / 個性:${currentPersonality.name}${currentPersonality2 && currentPersonality2.id !== 'none' ? ` / 個性その2:${currentPersonality2.name}` : ''}】`,
       `枠数: ${equipped.length}/${sb.total}（Lv枠${sb.normalLevelSlots}${sb.hasSlotTalent ? `+才能+${sb.talentBonus}` : ''}+種族${sb.raceBonus}+現職${sb.mainClassBonus}+前職${sb.subClassBonus}+個性${sb.personalityBonus}${sb.manualOffset !== 0 ? `+補正${sb.manualOffset}` : ''}）`,
       ...(statLine ? [`ステータス計算: ${statLine}`] : []),
       `追加ダメージ: ${analysis.additionalDamage.final} (+${analysis.additionalDamage.base} x ${analysis.additionalDamage.multiplier.toFixed(1)}倍)`,
@@ -487,6 +522,10 @@ export function BuilderView({
       subClassId: normalizeClassId(subClassId),
       personalityId,
       personality2Id,
+      coreId: raceId === 'homunculus' && !npcResolved ? coreId : null,
+      coreNormalTitleId,
+      coreSuperRareId,
+      coreGemModId,
       level,
       slotOffset,
       baseStats: { ...baseStats },
@@ -535,6 +574,10 @@ export function BuilderView({
         raceId: build.raceId,
         sex: build.sex,
         personality2Id: build.personality2Id,
+        coreId: build.coreId ?? null,
+        coreNormalTitleId: build.coreNormalTitleId ?? 'none',
+        coreSuperRareId: build.coreSuperRareId ?? null,
+        coreGemModId: build.coreGemModId ?? null,
         mainClassId: build.mainClassId,
         subClassId: build.subClassId,
         personalityId: build.personalityId,
@@ -556,6 +599,10 @@ export function BuilderView({
       raceId: build.raceId,
       sex: build.sex,
       personality2Id: build.personality2Id,
+      coreId: build.coreId ?? null,
+      coreNormalTitleId: build.coreNormalTitleId ?? 'none',
+      coreSuperRareId: build.coreSuperRareId ?? null,
+      coreGemModId: build.coreGemModId ?? null,
       mainClassId: build.mainClassId,
       subClassId: build.subClassId,
       personalityId: build.personalityId,
@@ -732,7 +779,14 @@ export function BuilderView({
                 const nextLv = nextRace ? Math.min(level, nextRace.maxLv) : level;
                 const nextSex =
                   nextRace && !nextRace.sexes.includes(sex) ? nextRace.sexes[0] : sex;
-                onUpdateDraft({ raceId: nextRaceId, level: nextLv, sex: nextSex });
+                onUpdateDraft({
+                  raceId: nextRaceId,
+                  level: nextLv,
+                  sex: nextSex,
+                  ...(nextRaceId === 'homunculus'
+                    ? { personalityId: 'none' }
+                    : { coreId: null }),
+                });
               }}
               className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
             >
@@ -744,6 +798,86 @@ export function BuilderView({
               ))}
             </select>
           </label>
+
+          {!npcResolved && raceId === 'homunculus' && (
+            <>
+              <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
+                <span>核</span>
+                <select
+                  value={coreId ?? ''}
+                  aria-label="魔造生物の核を選択"
+                  onChange={(e) =>
+                    onUpdateDraft({ coreId: e.target.value || null, personalityId: 'none' })
+                  }
+                  className="cursor-pointer rounded border border-[#D99B26]/50 bg-[#0E1319] px-2.5 py-1.5 text-xs font-medium text-[#FDE68A]"
+                >
+                  <option value="">未選択（他核は未対応）</option>
+                  {CORES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                      {c.timeShortenFactor ? `（時短${c.timeShortenFactor}）` : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {resolveCore(coreId) && (
+                <>
+                  <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
+                    <span>核の称号</span>
+                    <select
+                      value={coreNormalTitleId}
+                      aria-label="核の通常称号を選択"
+                      title="通常称号は核の宝石改造の効果にのみ影響します"
+                      onChange={(e) => onUpdateDraft({ coreNormalTitleId: e.target.value })}
+                      className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
+                    >
+                      {NORMAL_TITLES.map((title) => (
+                        <option key={title.id} value={title.id}>
+                          {title.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
+                    <span>核の超レア</span>
+                    <select
+                      value={coreSuperRareId ?? ''}
+                      aria-label="核の超レア称号を選択"
+                      title="超レアはスキル追加＋宝石改造2倍"
+                      onChange={(e) =>
+                        onUpdateDraft({ coreSuperRareId: e.target.value || null })
+                      }
+                      className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
+                    >
+                      <option value="">なし</option>
+                      {SUPER_RARE_TITLES.map((title) => (
+                        <option key={title.id} value={title.id}>
+                          No.{title.no} {title.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
+                    <span>核の宝石改造</span>
+                    <select
+                      value={coreGemModId ?? ''}
+                      aria-label="核への宝石改造を選択"
+                      title="装備枠を消費しない+1枠"
+                      onChange={(e) => onUpdateDraft({ coreGemModId: e.target.value || null })}
+                      className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
+                    >
+                      <option value="">なし</option>
+                      {gemItems.map((gem) => (
+                        <option key={gem.id} value={gem.id}>
+                          {gem.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </>
+              )}
+            </>
+          )}
 
           {npcResolved ? (
             <span className="text-xs text-[#94A3B8]">
@@ -827,9 +961,15 @@ export function BuilderView({
           <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
             <span>個性</span>
             <select
-              value={npcResolved ? 'none' : personalityId}
-              disabled={Boolean(npcResolved)}
-              title={npcResolved ? '固有NPCは個性を選べません（固有スキルに含まれる）' : undefined}
+              value={npcResolved || raceId === 'homunculus' ? 'none' : personalityId}
+              disabled={Boolean(npcResolved) || raceId === 'homunculus'}
+              title={
+                npcResolved
+                  ? '固有NPCは個性を選べません（固有スキルに含まれる）'
+                  : raceId === 'homunculus'
+                    ? '魔造生物は個性その1を付けられません（核の固定個性が代わり）'
+                    : undefined
+              }
               onChange={(e) => onUpdateDraft({ personalityId: e.target.value })}
               className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
             >
@@ -922,6 +1062,8 @@ export function BuilderView({
                 ` + 個性${analysis.slotBreakdown.personalityBonus}`}
               {(analysis.slotBreakdown.npcBonus ?? 0) !== 0 &&
                 ` + 固有NPC${(analysis.slotBreakdown.npcBonus ?? 0) > 0 ? '+' : ''}${analysis.slotBreakdown.npcBonus}`}
+              {(analysis.slotBreakdown.coreBonus ?? 0) !== 0 &&
+                ` + 核${(analysis.slotBreakdown.coreBonus ?? 0) > 0 ? '+' : ''}${analysis.slotBreakdown.coreBonus}`}
               {analysis.slotBreakdown.slotHalf && '（Lv基本枠は[半減]で半減）'}
               {analysis.slotBreakdown.manualOffset !== 0 &&
                 ` + 手動補正${analysis.slotBreakdown.manualOffset > 0 ? '+' : ''}${analysis.slotBreakdown.manualOffset}`}
@@ -937,7 +1079,16 @@ export function BuilderView({
               </span>
             ))}
           </div>
-          {!npcResolved && currentPersonality.id !== 'none' && (
+          {analysis.coreInfo && (
+            <p className="text-[11px] leading-relaxed text-[#94A3B8]">
+              核「<span className="text-[#FDE68A]">{analysis.coreInfo.name}</span>」:{' '}
+              {analysis.coreInfo.notes.join(' ')}
+              {analysis.coreInfo.timeShortenFactor &&
+                ` 探索時間×${analysis.coreInfo.timeShortenFactor}。`}
+              {' '}称号継承は表示のみ（操作は未実装）。
+            </p>
+          )}
+          {!npcResolved && raceId !== 'homunculus' && currentPersonality.id !== 'none' && (
             <p className="text-[11px] text-[#94A3B8]">
               個性「<span className="text-[#E2E8F0]">{currentPersonality.name}</span>」:{' '}
               {currentPersonality.note}
@@ -1385,6 +1536,41 @@ export function BuilderView({
                 </div>
                 <p className="mt-2 text-[10px] leading-relaxed text-[#64748B]">
                   {npcResolved.form.note}
+                </p>
+              </div>
+            )}
+            {analysis.coreInfo && (
+              <div className="rounded-lg border border-[#D99B26]/45 bg-[#1B2430] p-3.5">
+                <p className="text-xs font-semibold text-[#FDE68A]">
+                  核「{analysis.coreInfo.name}」（固定枠・装備可能数を消費しません）
+                </p>
+                <p className="mt-0.5 text-[11px] leading-relaxed text-[#94A3B8]">
+                  基本能力値補正・固定個性・核スキルが計算へ入ります。核への宝石改造は+1枠分で、
+                  通常称号は宝石改造の効果にのみ、超レアはスキル追加＋宝石改造2倍に影響します。
+                </p>
+                <p className="mt-2 flex flex-wrap gap-1">
+                  {analysis.characterSkillStatuses.core.map((occ, i) => (
+                    <span
+                      key={`${occ.label}_${i}`}
+                      title={
+                        occ.locked
+                          ? `Lv${occ.requiredLv}で発動（未到達）`
+                          : occ.isDuplicate
+                            ? `重複無効（有効元: ${occ.firstSourceName ?? ''}）`
+                            : occ.sourceName
+                      }
+                      className={`font-mono-num rounded px-1.5 py-0.5 text-[10px] ${
+                        occ.locked
+                          ? 'bg-white/5 text-[#64748B]'
+                          : occ.isDuplicate
+                            ? 'bg-rose-950/40 text-rose-300 line-through'
+                            : 'bg-[#D99B26]/12 text-[#FDE68A]'
+                      }`}
+                    >
+                      {occ.label}
+                      {occ.locked && `（Lv${occ.requiredLv}〜）`}
+                    </span>
+                  ))}
                 </p>
               </div>
             )}

@@ -8,7 +8,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createSchedulerSampleStore } from '../data/schedulerMock';
-import type { SavedParty } from '../types';
+import type { SavedBuild, SavedParty } from '../types';
+import { partyTimeShortenFactor } from '../utils/calculator';
 import type { ScheduleSlotRecord, SchedulerStore } from '../types/scheduler';
 import { loadDungeonStore } from '../utils/dungeonStorage';
 import {
@@ -44,7 +45,23 @@ function calcEstimatedDuration(slot: ScheduleSlotRecord): number {
   return Math.max(1, Math.round(scaled - Math.max(0, slot.flatReduceMinutes)));
 }
 
-export function SchedulerView({ savedParties }: { savedParties: SavedParty[] }) {
+export function SchedulerView({
+  savedParties,
+  savedBuilds,
+}: {
+  savedParties: SavedParty[];
+  savedBuilds: SavedBuild[];
+}) {
+  // 接続PTのメンバーから時短倍率を集計（脱兎3/4・隠密4/5/3/4、併用3/5・9/16。仮計算）
+  const shortenForParty = (partyId: string | null | undefined) => {
+    const party = savedParties.find((pt) => pt.id === partyId);
+    if (!party) return null;
+    const buildMap = new Map(savedBuilds.map((b) => [b.id, b]));
+    const members = party.memberBuildIds
+      .map((id) => (id ? buildMap.get(id) : undefined))
+      .filter((b): b is SavedBuild => Boolean(b));
+    return partyTimeShortenFactor(members);
+  };
   const [store, setStore] = useState<SchedulerStore>(() => loadSchedulerStore() ?? emptySchedulerStore());
   const [notice, setNotice] = useState<string | null>(null);
   const [showJson, setShowJson] = useState(false);
@@ -542,7 +559,17 @@ export function SchedulerView({ savedParties }: { savedParties: SavedParty[] }) 
                     value={slot.partyId ?? ''}
                     onChange={(e) => {
                       const party = savedParties.find((pt) => pt.id === e.target.value);
-                      updateSlot(slot.id, { partyId: party?.id ?? null, partyName: party?.name ?? slot.partyName });
+                      const shorten = party ? shortenForParty(party.id) : null;
+                      updateSlot(slot.id, {
+                        partyId: party?.id ?? null,
+                        partyName: party?.name ?? slot.partyName,
+                        ...(shorten ? { timeMult: shorten.factor } : {}),
+                      });
+                      if (party && shorten) {
+                        setNotice(
+                          `「${party.name}」の時短倍率×${shorten.factor}${shorten.labels.length > 0 ? `（${shorten.labels.join(' + ')}）` : ''}を反映しました（仮計算）`
+                        );
+                      }
                     }}
                     aria-label="保存済みPTと接続"
                     title="保存済みPTとIDで接続"
@@ -622,9 +649,30 @@ export function SchedulerView({ savedParties }: { savedParties: SavedParty[] }) 
                     <option value="1">1.00（なし）</option>
                     <option value="0.8">0.80（4/5 仮）</option>
                     <option value="0.75">0.75（3/4 仮）</option>
+                    <option value="0.6">0.60（3/5 脱兎+隠密）</option>
+                    <option value="0.5625">0.5625（9/16 脱兎+隠密マスター）</option>
                     <option value="0.5">0.50（半分 仮）</option>
                   </select>
                 </label>
+
+                <div className="flex flex-col justify-end gap-1">
+                  <button
+                    type="button"
+                    disabled={!slot.partyId}
+                    title="接続PTの脱兎・隠密から時短倍率を再集計（仮計算）"
+                    onClick={() => {
+                      const shorten = shortenForParty(slot.partyId);
+                      if (!shorten) return;
+                      updateSlot(slot.id, { timeMult: shorten.factor });
+                      setNotice(
+                        `時短倍率×${shorten.factor}${shorten.labels.length > 0 ? `（${shorten.labels.join(' + ')}）` : ''}を反映しました（仮計算）`
+                      );
+                    }}
+                    className="cursor-pointer rounded border border-[#D99B26]/50 px-2 py-1 text-[11px] text-[#FDE68A] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    PTから時短を反映
+                  </button>
+                </div>
 
                 <label className="flex flex-col gap-1 text-[10px] text-[#94A3B8]">
                   <span>固定短縮（分）</span>
