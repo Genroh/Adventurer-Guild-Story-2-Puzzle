@@ -27,6 +27,7 @@ import type {
 import type { PandoraStore } from './types/pandora';
 import { ItemRegistryProvider } from './utils/itemRegistry';
 import {
+  compactPandoraEntries,
   emptyPandoraStore,
   loadPandoraStore,
   pandoraSignatureSet,
@@ -190,8 +191,10 @@ export default function App() {
   }
 
   function handleSavePandora(store: PandoraStore) {
-    setPandoraStore(store);
-    setSaveStatus(savePandoraStore(store) ? 'saved' : 'error');
+    // 疎配列・null を状態にも残さないよう詰めてから保持・保存する
+    const compacted: PandoraStore = { version: 1, entries: compactPandoraEntries(store.entries) };
+    setPandoraStore(compacted);
+    setSaveStatus(savePandoraStore(compacted) ? 'saved' : 'error');
   }
 
   function handleEditPartyMember(build: SavedBuild) {

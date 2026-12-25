@@ -39,6 +39,7 @@ import {
   type PandoraStore,
 } from '../types/pandora';
 import { getEquipmentSignature } from '../utils/calculator';
+import { compactPandoraEntries } from '../utils/pandoraStorage';
 import { useItemRegistry } from '../utils/itemRegistry';
 import {
   emptyInventoryStore,
@@ -228,9 +229,13 @@ export function InventoryView({
   }
 
   // --- パンドラボックス（全体設定・最大5種） ---
-  const pandoraSignatures = useMemo(
-    () => new Set(pandoraStore.entries.map((e) => getEquipmentSignature(e))),
+  const pandoraEntries = useMemo(
+    () => compactPandoraEntries(pandoraStore.entries),
     [pandoraStore.entries]
+  );
+  const pandoraSignatures = useMemo(
+    () => new Set(pandoraEntries.map((e) => getEquipmentSignature(e))),
+    [pandoraEntries]
   );
 
   function formatPandoraName(entry: PandoraEntry): string {
@@ -261,26 +266,31 @@ export function InventoryView({
     if (pandoraSignatures.has(sig)) {
       onSavePandora({
         version: 1,
-        entries: pandoraStore.entries.filter((e) => getEquipmentSignature(e) !== sig),
+        entries: pandoraEntries.filter((e) => getEquipmentSignature(e) !== sig),
       });
       setNotice(`「${formatInventoryName(rec)}」をパンドラボックスから外しました`);
       return;
     }
-    if (pandoraStore.entries.length >= PANDORA_CAPACITY) {
+    if (pandoraEntries.length >= PANDORA_CAPACITY) {
       setNotice(`パンドラボックスは最大${PANDORA_CAPACITY}種です。先にどれかを外してください`);
       return;
     }
-    onSavePandora({ version: 1, entries: [...pandoraStore.entries, entry] });
+    onSavePandora({ version: 1, entries: [...pandoraEntries, entry] });
     setNotice(
       `「${formatInventoryName(rec)}」をパンドラボックスに登録しました（箱用に同名装備がもう1つ必要です）`
     );
   }
 
-  /** 枠の入れ替え・解除（slotIndex の登録を置換する。空文字なら解除） */
+  /**
+   * 枠の入れ替え・解除（slotIndex の登録を置換する。空文字なら解除）。
+   * 登録は詰めた配列で保持する仕様のため、登録件数より後ろの枠
+   * （例: 未登録で枠5）を選んだ場合は末尾へ詰めて登録する。
+   * 疎配列を作らないこと（空要素が null 化して保存・判定を壊すため）。
+   */
   function handleReplacePandoraSlot(slotIndex: number, signature: string) {
-    const entries = [...pandoraStore.entries];
+    const entries = [...pandoraEntries];
     if (!signature) {
-      entries.splice(slotIndex, 1);
+      if (slotIndex < entries.length) entries.splice(slotIndex, 1);
       onSavePandora({ version: 1, entries });
       setNotice('パンドラボックスの登録を解除しました');
       return;
@@ -297,9 +307,16 @@ export function InventoryView({
     const deduped = entries.filter(
       (e, i) => i === slotIndex || getEquipmentSignature(e) !== signature
     );
-    deduped[slotIndex] = entry;
-    onSavePandora({ version: 1, entries: deduped.slice(0, PANDORA_CAPACITY) });
-    setNotice(`パンドラボックス枠${slotIndex + 1}を「${formatInventoryName(rec)}」に入れ替えました`);
+    if (slotIndex < deduped.length) {
+      deduped[slotIndex] = entry;
+    } else if (deduped.length < PANDORA_CAPACITY) {
+      deduped.push(entry);
+    } else {
+      setNotice(`パンドラボックスは最大${PANDORA_CAPACITY}種です。先にどれかを外してください`);
+      return;
+    }
+    onSavePandora({ version: 1, entries: compactPandoraEntries(deduped) });
+    setNotice(`「${formatInventoryName(rec)}」をパンドラボックスに登録しました`);
   }
 
   function handleAddItem() {
@@ -680,7 +697,7 @@ export function InventoryView({
       <section className="mb-5 rounded-xl border border-[#D99B26]/35 bg-[#151C25] p-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-sm font-semibold text-[#F8FAFC]">
-            †パンドラボックス（{pandoraStore.entries.length}/{PANDORA_CAPACITY}種）
+            †パンドラボックス（{pandoraEntries.length}/{PANDORA_CAPACITY}種）
           </h2>
           <p className="text-[11px] text-[#94A3B8]">
             登録と完全一致した装備は戦闘能力値1.5倍（マイナス・必殺率含む、攻撃回数は小手のみ、基本能力値は対象外）
@@ -692,7 +709,7 @@ export function InventoryView({
         </p>
         <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
           {Array.from({ length: PANDORA_CAPACITY }, (_, slotIndex) => {
-            const entry = pandoraStore.entries[slotIndex] ?? null;
+            const entry = pandoraEntries[slotIndex] ?? null;
             const owned = entry ? ownedQuantityFor(entry) : 0;
             return (
               <div

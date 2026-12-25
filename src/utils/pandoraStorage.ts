@@ -9,6 +9,27 @@ export function emptyPandoraStore(): PandoraStore {
   return { version: 1, entries: [] };
 }
 
+/**
+ * 疎配列の空要素・null・不正要素を除去して詰める。
+ * 枠位置は保持せず、登録順の詰めた配列として扱う仕様
+ * （枠2〜5から登録しても末尾へ詰めて入る）。
+ */
+export function compactPandoraEntries(
+  entries: readonly (PandoraEntry | null | undefined)[]
+): PandoraEntry[] {
+  const seen = new Set<string>();
+  const compacted: PandoraEntry[] = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry.itemId !== 'string' || entry.itemId === '') continue;
+    const sig = getEquipmentSignature(entry);
+    if (seen.has(sig)) continue;
+    if (compacted.length >= PANDORA_CAPACITY) break;
+    seen.add(sig);
+    compacted.push(entry);
+  }
+  return compacted;
+}
+
 export function normalizePandoraStore(raw: unknown): NormalizeResult<PandoraStore> | null {
   if (!isRecord(raw) || !Array.isArray(raw.entries)) return null;
   const warnings: string[] = [];
@@ -72,7 +93,9 @@ export function loadPandoraStore(): PandoraStore | null {
 
 export function savePandoraStore(store: PandoraStore): boolean {
   try {
-    localStorage.setItem(PANDORA_KEY, JSON.stringify(store));
+    // 空要素が null 化して保存されないよう、保存前に必ず詰める
+    const compacted: PandoraStore = { version: 1, entries: compactPandoraEntries(store.entries) };
+    localStorage.setItem(PANDORA_KEY, JSON.stringify(compacted));
     return true;
   } catch {
     return false;
@@ -81,5 +104,5 @@ export function savePandoraStore(store: PandoraStore): boolean {
 
 /** 登録済みシグネチャ集合（計算・表示の一致判定用） */
 export function pandoraSignatureSet(store: PandoraStore): Set<string> {
-  return new Set(store.entries.map((e) => getEquipmentSignature(e)));
+  return new Set(compactPandoraEntries(store.entries).map((e) => getEquipmentSignature(e)));
 }
