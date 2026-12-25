@@ -255,11 +255,11 @@ export default function App() {
           />
         )}
 
-        {view === 'inventory' && <InventoryView savedBuilds={savedBuilds} />}
+        {view === 'inventory' && <InventoryView savedBuilds={savedBuilds} savedParties={savedParties} />}
 
         {view === 'dungeon' && <DungeonView />}
 
-        {view === 'scheduler' && <SchedulerView />}
+        {view === 'scheduler' && <SchedulerView savedParties={savedParties} />}
 
         {view === 'titles' && <TitlesView />}
 

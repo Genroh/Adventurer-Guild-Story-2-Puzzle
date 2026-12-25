@@ -18,6 +18,20 @@ export interface DungeonEnemySlot {
   eva: number | null;
   mag: number | null;
   mdef: number | null;
+  /** 個体数（未確認なら未設定） */
+  count?: number | null;
+  /** 種族・分類（未確認なら空/未設定） */
+  race?: string;
+  /** 職業（未確認なら空/未設定） */
+  className?: string;
+  /** 物理・魔法・ブレス等の耐性メモ */
+  resistances?: string;
+  /** 状態異常・即死・混乱等のメモ */
+  statusEffects?: string;
+  /** 特殊行動・先制・反撃等のメモ */
+  specialActions?: string;
+  /** 称号による倍率・変化のメモ（推測値を確定値として入れない） */
+  titleMultiplierNote?: string;
   traits: string;
 }
 

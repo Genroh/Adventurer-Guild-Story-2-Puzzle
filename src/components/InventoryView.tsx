@@ -11,7 +11,7 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CLASS_MAP,
   CLASSES,
@@ -26,7 +26,8 @@ import {
   SUPER_RARE_TITLES,
 } from '../data/catalog';
 import { createInventorySampleStore } from '../data/inventoryMock';
-import type { ItemCategory, SavedBuild } from '../types';
+import { NPC_MAP } from '../data/npcs';
+import type { CharacterSex, ItemCategory, SavedBuild, SavedParty } from '../types';
 import type {
   InventoryCharacterRecord,
   InventoryItemRecord,
@@ -36,11 +37,13 @@ import { useItemRegistry } from '../utils/itemRegistry';
 import {
   emptyInventoryStore,
   loadInventoryStore,
+  normalizeInventoryStore,
   saveInventoryStore,
 } from '../utils/inventoryStorage';
 
 interface InventoryViewProps {
   savedBuilds: SavedBuild[];
+  savedParties: SavedParty[];
 }
 
 type InventoryTab = 'items' | 'characters';
@@ -61,13 +64,10 @@ function makeItemSignature(
   return `${itemId}|${normalTitleId}|${superRareId ?? ''}|${gemModId ?? ''}`;
 }
 
-export function InventoryView({ savedBuilds }: InventoryViewProps) {
+export function InventoryView({ savedBuilds, savedParties }: InventoryViewProps) {
   const { itemMap, items: catalogItems, gemItems } = useItemRegistry();
 
-  const [store, setStore] = useState<InventoryStore>(() => {
-    const loaded = loadInventoryStore();
-    return loaded ?? createInventorySampleStore();
-  });
+  const [store, setStore] = useState<InventoryStore>(() => loadInventoryStore() ?? emptyInventoryStore());
   const [tab, setTab] = useState<InventoryTab>('items');
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -104,11 +104,19 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
   const [newMainClassId, setNewMainClassId] = useState('warrior');
   const [newSubClassId, setNewSubClassId] = useState('none');
   const [newPersId, setNewPersId] = useState('none');
+  const [newPers2Id, setNewPers2Id] = useState('none');
+  const [newSex, setNewSex] = useState<CharacterSex>('unknown');
   const [newLevel, setNewLevel] = useState(150);
   const [newRole, setNewRole] = useState('未設定');
   const [newCharReserved, setNewCharReserved] = useState('');
 
+  const skipFirstSave = useRef(true);
   useEffect(() => {
+    // 初回表示では保存しない（空状態や旧サンプルを勝手に上書きしない）
+    if (skipFirstSave.current) {
+      skipFirstSave.current = false;
+      return;
+    }
     saveInventoryStore(store);
   }, [store]);
 
@@ -241,6 +249,7 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
       id: makeId('inv'),
       locked: false,
       reservedParty: '',
+      reservedPartyId: null,
       updatedAt: Date.now(),
     };
     setStore((prev) => ({ ...prev, isSampleLoaded: false, items: [copy, ...prev.items] }));
@@ -258,6 +267,10 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
   }
 
   function handleDeleteItem(id: string) {
+    if (store.items.find((r) => r.id === id)?.locked) {
+      setNotice('ロック中の装備は削除できません。先にロックを解除してください');
+      return;
+    }
     setStore((prev) => ({
       ...prev,
       isSampleLoaded: false,
@@ -271,43 +284,63 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
       setNotice('保存済みビルドがありません');
       return;
     }
-    const existingBySig = new Map<string, InventoryItemRecord>();
-    for (const r of store.items) {
-      existingBySig.set(
-        makeItemSignature(r.itemId, r.normalTitleId, r.superRareId, r.gemModId),
-        r
-      );
+    let baseItems = store.items;
+    if (store.isSampleLoaded) {
+      if (!window.confirm('サンプルデータが読み込まれています。サンプルを空にしてから取り込みますか？')) return;
+      baseItems = [];
     }
-    let added = 0;
-    const nextItems = [...store.items];
+    // 保存ビルド全体で同時に必要な個数を数える。同じ実物の使い回しか
+    // 別所持かは不明なため、既存個数を下回らないよう不足分だけ追加する。
+    const required = new Map<string, { entry: SavedBuild['equipped'][number]; count: number; buildName: string }>();
     for (const b of savedBuilds) {
       for (const e of b.equipped) {
         if (!itemMap[e.itemId]) continue;
         const sig = makeItemSignature(e.itemId, e.normalTitleId, e.superRareId, e.gemModId);
-        if (existingBySig.has(sig)) continue;
-        const rec: InventoryItemRecord = {
-          id: makeId('inv'),
-          itemId: e.itemId,
-          normalTitleId: e.normalTitleId,
-          superRareId: e.superRareId,
-          gemModId: e.gemModId,
-          quantity: 1,
-          locked: false,
-          reservedParty: '',
-          note: `ビルド取込: ${b.name}`,
-          updatedAt: Date.now(),
-        };
-        existingBySig.set(sig, rec);
-        nextItems.unshift(rec);
-        added += 1;
+        const cur = required.get(sig);
+        if (cur) cur.count += 1;
+        else required.set(sig, { entry: e, count: 1, buildName: b.name });
       }
     }
-    if (added === 0) {
-      setNotice('新規に取り込む装備はありませんでした（重複スキップ）');
+    const existingQty = new Map<string, number>();
+    for (const r of baseItems) {
+      const sig = makeItemSignature(r.itemId, r.normalTitleId, r.superRareId, r.gemModId);
+      existingQty.set(sig, (existingQty.get(sig) ?? 0) + r.quantity);
+    }
+    const nextItems = [...baseItems];
+    let addedKinds = 0;
+    let addedQty = 0;
+    for (const [sig, req] of required) {
+      const shortage = req.count - (existingQty.get(sig) ?? 0);
+      if (shortage <= 0) continue;
+      nextItems.unshift({
+        id: makeId('inv'),
+        itemId: req.entry.itemId,
+        normalTitleId: req.entry.normalTitleId,
+        superRareId: req.entry.superRareId,
+        gemModId: req.entry.gemModId,
+        quantity: shortage,
+        locked: false,
+        reservedParty: '',
+        reservedPartyId: null,
+        note: `ビルド取込: ${req.buildName}（必要${req.count}個の不足分）`,
+        updatedAt: Date.now(),
+      });
+      addedKinds += 1;
+      addedQty += shortage;
+    }
+    if (addedQty === 0 && !store.isSampleLoaded) {
+      setNotice('既存個数で保存ビルドの必要個数を満たしています（追加なし）');
       return;
     }
-    setStore((prev) => ({ ...prev, isSampleLoaded: false, items: nextItems }));
-    setNotice(`保存済みビルドから${added}件の装備を取り込みました`);
+    setStore((prev) => ({
+      ...prev,
+      isSampleLoaded: false,
+      items: nextItems,
+      characters: store.isSampleLoaded ? [] : prev.characters,
+    }));
+    setNotice(
+      `保存ビルドの必要個数に対し不足分${addedQty}個（${addedKinds}種）を追加しました。同じ実物の使い回しの場合は個数を調整してください`
+    );
   }
 
   function handleAddCharacter() {
@@ -320,6 +353,10 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
       mainClassId: newMainClassId,
       subClassId: newSubClassId,
       personalityId: newPersId,
+      personality2Id: newPers2Id,
+      sex: newSex,
+      npcId: null,
+      npcFormId: null,
       level: Math.max(1, Math.min(race.maxLv, Math.trunc(newLevel) || 1)),
       roleTag: newRole,
       locked: false,
@@ -343,9 +380,14 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
       setNotice('保存済みビルドがありません');
       return;
     }
-    const existingRefs = new Set(store.characters.map((c) => c.sourceBuildId).filter(Boolean));
+    let baseChars = store.characters;
+    if (store.isSampleLoaded) {
+      if (!window.confirm('サンプルデータが読み込まれています。サンプルを空にしてから取り込みますか？')) return;
+      baseChars = [];
+    }
+    const existingRefs = new Set(baseChars.map((c) => c.sourceBuildId).filter(Boolean));
     let added = 0;
-    const nextChars = [...store.characters];
+    const nextChars = [...baseChars];
     for (const b of savedBuilds) {
       if (existingRefs.has(b.id)) continue;
       nextChars.unshift({
@@ -355,10 +397,16 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
         mainClassId: b.mainClassId.replace(/_master$/, ''),
         subClassId: b.subClassId.replace(/_master$/, ''),
         personalityId: b.personalityId,
+        personality2Id: b.personality2Id,
+        sex: b.sex,
+        npcId: b.npcId ?? null,
+        npcFormId: b.npcFormId ?? null,
+        baseStats: b.baseStats ? { ...b.baseStats } : undefined,
         level: b.level,
         roleTag: '未設定',
         locked: false,
         reservedParty: '',
+        reservedPartyId: null,
         sourceBuildId: b.id,
         note: '保存済みビルドから取込',
         updatedAt: Date.now(),
@@ -369,7 +417,12 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
       setNotice('新規に取り込むビルドはありませんでした');
       return;
     }
-    setStore((prev) => ({ ...prev, isSampleLoaded: false, characters: nextChars }));
+    setStore((prev) => ({
+      ...prev,
+      isSampleLoaded: false,
+      characters: nextChars,
+      items: store.isSampleLoaded ? [] : prev.items,
+    }));
     setNotice(`保存済みビルドから${added}人を取り込みました`);
   }
 
@@ -384,6 +437,10 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
   }
 
   function handleDeleteChar(id: string) {
+    if (store.characters.find((c) => c.id === id)?.locked) {
+      setNotice('ロック中のキャラは削除できません。先にロックを解除してください');
+      return;
+    }
     setStore((prev) => ({
       ...prev,
       isSampleLoaded: false,
@@ -401,24 +458,30 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
   }
 
   function handleImportJson() {
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(jsonText) as Partial<InventoryStore>;
-      if (!parsed || typeof parsed !== 'object') {
-        setNotice('JSON形式が不正です');
-        return;
-      }
-      const next: InventoryStore = {
-        version: 1,
-        items: Array.isArray(parsed.items) ? parsed.items : [],
-        characters: Array.isArray(parsed.characters) ? parsed.characters : [],
-        isSampleLoaded: false,
-      };
-      setStore(next);
-      setShowJsonPanel(false);
-      setNotice(`取り込み完了（装備${next.items.length}件・キャラ${next.characters.length}人）`);
+      parsed = JSON.parse(jsonText);
     } catch {
-      setNotice('JSONの解析に失敗しました');
+      setNotice('JSONの解析に失敗しました。既存データは変更していません');
+      return;
     }
+    const result = normalizeInventoryStore(parsed);
+    if (!result) {
+      setNotice('JSON形式が不正です（items / characters 配列が必要です）。既存データは変更していません');
+      return;
+    }
+    const next = { ...result.store, isSampleLoaded: false };
+    const warn = result.warnings.length > 0 ? `\n注意: ${result.warnings.join(' / ')}` : '';
+    if (
+      !window.confirm(
+        `装備${next.items.length}件・キャラ${next.characters.length}人で現在のインベントリを上書きしますか？${warn}`
+      )
+    ) {
+      return;
+    }
+    setStore(next);
+    setShowJsonPanel(false);
+    setNotice(`取り込み完了（装備${next.items.length}件・キャラ${next.characters.length}人）`);
   }
 
   return (
@@ -453,8 +516,12 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
             <button
               type="button"
               onClick={() => {
+                if (
+                  (store.items.length > 0 || store.characters.length > 0) &&
+                  !window.confirm('現在のインベントリをサンプルデータで上書きしますか？')
+                ) return;
                 setStore(createInventorySampleStore());
-                setNotice('試作サンプルデータを読み込みました');
+                setNotice('試作サンプルデータを読み込みました（実データではありません）');
               }}
               className="cursor-pointer whitespace-nowrap rounded-md border border-white/15 bg-[#1B2430] px-3 py-1.5 text-xs text-[#CBD5E1] hover:text-[#F8FAFC]"
             >
@@ -463,6 +530,7 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
             <button
               type="button"
               onClick={() => {
+                if (!window.confirm('インベントリを空にしますか？')) return;
                 setStore(emptyInventoryStore());
                 setNotice('インベントリを空にしました');
               }}
@@ -504,7 +572,7 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
 
           {store.isSampleLoaded && (
             <p className="text-[11px] text-[#FDE68A]/85">
-              ※初期表示はUI確認用のダミー所持データです（参照IDは実在カタログを使用）。
+              ※サンプルデータです（実データではありません）。実データを入れる前に「全消去」するか、保存ビルド取込でサンプルを空にしてください。
             </p>
           )}
         </div>
@@ -881,6 +949,24 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
                             : 'border-white/10 bg-[#0E1319] text-[#CBD5E1] placeholder:text-[#475569]'
                         }`}
                       />
+                      <select
+                        value={rec.reservedPartyId ?? ''}
+                        onChange={(e) => {
+                          const party = savedParties.find((pt) => pt.id === e.target.value);
+                          handleUpdateItem(rec.id, {
+                            reservedPartyId: party?.id ?? null,
+                            reservedParty: party?.name ?? rec.reservedParty,
+                          });
+                        }}
+                        aria-label="予約PT（保存PTから選択）"
+                        title="保存済みPTとIDで接続"
+                        className="w-28 cursor-pointer rounded border border-white/10 bg-[#0E1319] px-1.5 py-1 text-[11px] text-[#CBD5E1]"
+                      >
+                        <option value="">PT未接続</option>
+                        {savedParties.map((pt) => (
+                          <option key={pt.id} value={pt.id}>{pt.name}</option>
+                        ))}
+                      </select>
 
                       {/* Lock toggle */}
                       <button
@@ -1080,6 +1166,30 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
                     </select>
                   </label>
                   <label className="flex flex-col gap-1 text-[11px] text-[#94A3B8]">
+                    <span>個性その2</span>
+                    <select
+                      value={newPers2Id}
+                      onChange={(e) => setNewPers2Id(e.target.value)}
+                      className="rounded border border-white/15 bg-[#0E1319] px-2 py-1.5 text-xs text-[#F1F5F9]"
+                    >
+                      {PERSONALITIES.map((p) => (
+                        <option key={p.id} value={p.id}>{p.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 text-[11px] text-[#94A3B8]">
+                    <span>性別</span>
+                    <select
+                      value={newSex}
+                      onChange={(e) => setNewSex(e.target.value as CharacterSex)}
+                      className="rounded border border-white/15 bg-[#0E1319] px-2 py-1.5 text-xs text-[#F1F5F9]"
+                    >
+                      <option value="unknown">未設定</option>
+                      <option value="male">男性</option>
+                      <option value="female">女性</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1 text-[11px] text-[#94A3B8]">
                     <span>Lv</span>
                     <input
                       type="number"
@@ -1151,6 +1261,10 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
                         {race?.name ?? c.raceId} Lv{c.level} · 現:{mainCls?.name ?? c.mainClassId}
                         {subCls && subCls.id !== 'none' ? ` / 前:${subCls.name}` : ''}
                         {pers && pers.id !== 'none' ? ` · ${pers.name}` : ''}
+                        {c.personality2Id && PERSONALITY_MAP[c.personality2Id]?.id !== 'none' ? ` · ${PERSONALITY_MAP[c.personality2Id].name}` : ''}
+                        {c.sex === 'male' ? ' · 男性' : c.sex === 'female' ? ' · 女性' : ''}
+                        {c.npcId ? ` · 固有NPC: ${NPC_MAP[c.npcId]?.name ?? c.npcId}` : ''}
+                        {c.baseStats ? ' · 素能力値上書きあり' : ''}
                       </p>
                     </div>
 
@@ -1182,6 +1296,24 @@ export function InventoryView({ savedBuilds }: InventoryViewProps) {
                             : 'border-white/10 bg-[#0E1319] text-[#CBD5E1] placeholder:text-[#475569]'
                         }`}
                       />
+                      <select
+                        value={c.reservedPartyId ?? ''}
+                        onChange={(e) => {
+                          const party = savedParties.find((pt) => pt.id === e.target.value);
+                          handleUpdateChar(c.id, {
+                            reservedPartyId: party?.id ?? null,
+                            reservedParty: party?.name ?? c.reservedParty,
+                          });
+                        }}
+                        aria-label="予約PT（保存PTから選択）"
+                        title="保存済みPTとIDで接続"
+                        className="w-28 cursor-pointer rounded border border-white/10 bg-[#0E1319] px-1.5 py-1 text-[11px] text-[#CBD5E1]"
+                      >
+                        <option value="">PT未接続</option>
+                        {savedParties.map((pt) => (
+                          <option key={pt.id} value={pt.id}>{pt.name}</option>
+                        ))}
+                      </select>
 
                       <button
                         type="button"

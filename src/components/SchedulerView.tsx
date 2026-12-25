@@ -6,13 +6,15 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createSchedulerSampleStore } from '../data/schedulerMock';
+import type { SavedParty } from '../types';
 import type { ScheduleSlotRecord, SchedulerStore } from '../types/scheduler';
 import { loadDungeonStore } from '../utils/dungeonStorage';
 import {
   emptySchedulerStore,
   loadSchedulerStore,
+  normalizeSchedulerStore,
   saveSchedulerStore,
 } from '../utils/schedulerStorage';
 
@@ -42,21 +44,24 @@ function calcEstimatedDuration(slot: ScheduleSlotRecord): number {
   return Math.max(1, Math.round(scaled - Math.max(0, slot.flatReduceMinutes)));
 }
 
-export function SchedulerView() {
-  const [store, setStore] = useState<SchedulerStore>(() => {
-    return loadSchedulerStore() ?? createSchedulerSampleStore();
-  });
+export function SchedulerView({ savedParties }: { savedParties: SavedParty[] }) {
+  const [store, setStore] = useState<SchedulerStore>(() => loadSchedulerStore() ?? emptySchedulerStore());
   const [notice, setNotice] = useState<string | null>(null);
   const [showJson, setShowJson] = useState(false);
   const [jsonText, setJsonText] = useState('');
 
   // Read-only suggestion list from the Dungeon catalog prototype
-  const dungeonSuggestions = useMemo(() => {
+  const dungeonOptions = useMemo(() => {
     const ds = loadDungeonStore();
-    return ds ? ds.dungeons.map((d) => d.name) : [];
+    return ds && !ds.isSampleLoaded ? ds.dungeons : [];
   }, []);
 
+  const skipFirstSave = useRef(true);
   useEffect(() => {
+    if (skipFirstSave.current) {
+      skipFirstSave.current = false;
+      return;
+    }
     saveSchedulerStore(store);
   }, [store]);
 
@@ -129,7 +134,9 @@ export function SchedulerView() {
     const rec: ScheduleSlotRecord = {
       id: makeId(),
       partyName: `第${idx}PT`,
-      dungeonName: dungeonSuggestions[0] ?? '未設定ダンジョン',
+      partyId: null,
+      dungeonName: dungeonOptions[0]?.name ?? '未設定ダンジョン',
+      dungeonId: dungeonOptions[0]?.id ?? null,
       baseMinutes: 60,
       startOffsetMinutes: 0,
       timeMult: 1.0,
@@ -197,26 +204,24 @@ export function SchedulerView() {
   }
 
   function handleImportJson() {
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(jsonText) as Partial<SchedulerStore>;
-      if (!parsed || !Array.isArray(parsed.slots)) {
-        setNotice('JSON形式が不正です（slots 配列が必要です）');
-        return;
-      }
-      setStore({
-        version: 1,
-        baseStartTime:
-          typeof parsed.baseStartTime === 'string' && /^\d{2}:\d{2}$/.test(parsed.baseStartTime)
-            ? parsed.baseStartTime
-            : '20:00',
-        slots: parsed.slots.slice(0, MAX_PARTIES),
-        isSampleLoaded: false,
-      });
-      setShowJson(false);
-      setNotice(`取り込み完了（${Math.min(MAX_PARTIES, parsed.slots.length)}件）`);
+      parsed = JSON.parse(jsonText);
     } catch {
-      setNotice('JSONの解析に失敗しました');
+      setNotice('JSONの解析に失敗しました。既存データは変更していません');
+      return;
     }
+    const result = normalizeSchedulerStore(parsed);
+    if (!result) {
+      setNotice('JSON形式が不正です（slots 配列が必要です）。既存データは変更していません');
+      return;
+    }
+    const next = { ...result.store, isSampleLoaded: false };
+    const warn = result.warnings.length > 0 ? `\n注意: ${result.warnings.join(' / ')}` : '';
+    if (!window.confirm(`スケジュール${next.slots.length}件で現在の設定を上書きしますか？${warn}`)) return;
+    setStore(next);
+    setShowJson(false);
+    setNotice(`取り込み完了（${next.slots.length}件）`);
   }
 
   return (
@@ -251,8 +256,9 @@ export function SchedulerView() {
             <button
               type="button"
               onClick={() => {
+                if (store.slots.length > 0 && !window.confirm('現在のスケジュールを7PT分の仮サンプルで上書きしますか？')) return;
                 setStore(createSchedulerSampleStore());
-                setNotice('仮スケジュールサンプルを読み込みました');
+                setNotice('7PT分の仮スケジュールサンプルを読み込みました（仮計算です）');
               }}
               className="cursor-pointer whitespace-nowrap rounded-md border border-white/15 bg-[#1B2430] px-3 py-1.5 text-xs text-[#CBD5E1] hover:text-[#F8FAFC]"
             >
@@ -261,6 +267,7 @@ export function SchedulerView() {
             <button
               type="button"
               onClick={() => {
+                if (!window.confirm('スケジュールを空にしますか？')) return;
                 setStore(emptySchedulerStore());
                 setNotice('スケジュールを空にしました');
               }}
@@ -315,6 +322,12 @@ export function SchedulerView() {
           </div>
         </div>
       </section>
+
+      {store.isSampleLoaded && (
+        <p className="mb-4 rounded-md border border-[#D99B26]/40 bg-[#1B2430] px-4 py-2 text-xs text-[#FDE68A]">
+          ※7PT分の仮サンプルです。時間・倍率は仮計算で、実データではありません。
+        </p>
+      )}
 
       {notice && (
         <div
@@ -489,8 +502,8 @@ export function SchedulerView() {
         </h2>
 
         <datalist id="dungeon-name-suggestions">
-          {dungeonSuggestions.map((name) => (
-            <option key={name} value={name} />
+          {dungeonOptions.map((d) => (
+            <option key={d.id} value={d.name} />
           ))}
         </datalist>
 
@@ -525,6 +538,36 @@ export function SchedulerView() {
                     placeholder="対象ダンジョン名"
                     className="min-w-[180px] rounded border border-white/15 bg-[#0E1319] px-2 py-1 text-xs text-[#F1F5F9]"
                   />
+                  <select
+                    value={slot.partyId ?? ''}
+                    onChange={(e) => {
+                      const party = savedParties.find((pt) => pt.id === e.target.value);
+                      updateSlot(slot.id, { partyId: party?.id ?? null, partyName: party?.name ?? slot.partyName });
+                    }}
+                    aria-label="保存済みPTと接続"
+                    title="保存済みPTとIDで接続"
+                    className="w-32 cursor-pointer rounded border border-white/10 bg-[#0E1319] px-1.5 py-1 text-[11px] text-[#CBD5E1]"
+                  >
+                    <option value="">PT未接続</option>
+                    {savedParties.map((pt) => (
+                      <option key={pt.id} value={pt.id}>{pt.name}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={slot.dungeonId ?? ''}
+                    onChange={(e) => {
+                      const dungeon = dungeonOptions.find((d) => d.id === e.target.value);
+                      updateSlot(slot.id, { dungeonId: dungeon?.id ?? null, dungeonName: dungeon?.name ?? slot.dungeonName });
+                    }}
+                    aria-label="ダンジョンカタログと接続"
+                    title="ダンジョンカタログとIDで接続"
+                    className="w-36 cursor-pointer rounded border border-white/10 bg-[#0E1319] px-1.5 py-1 text-[11px] text-[#CBD5E1]"
+                  >
+                    <option value="">迷宮未接続</option>
+                    {dungeonOptions.map((d) => (
+                      <option key={d.id} value={d.id}>{d.name}</option>
+                    ))}
+                  </select>
                 </div>
                 <button
                   type="button"

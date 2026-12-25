@@ -8,8 +8,12 @@ export interface ScheduleSlotRecord {
   id: string;
   /** 表示用PT名（例: 第1PT） */
   partyName: string;
+  /** 将来のPT編成接続用。SavedParty.id（未接続なら未設定） */
+  partyId?: string | null;
   /** 対象ダンジョン名（自由入力またはカタログ名） */
   dungeonName: string;
+  /** 将来のダンジョンカタログ接続用。DungeonRecord.id（未接続なら未設定） */
+  dungeonId?: string | null;
   /** 基本探索時間（分、未確定時は 0 以上の試算入力） */
   baseMinutes: number;
   /** 開始時刻ずらし（分、基準時刻からのオフセット） */

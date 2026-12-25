@@ -4,6 +4,8 @@
  * データ契約は今後 Muse 側で確定・接続予定。
  */
 
+import type { CharacterSex, VerifiedStats } from '../types';
+
 export interface InventoryItemRecord {
   id: string;
   /** 既存カタログの EquipmentItem.id */
@@ -18,8 +20,10 @@ export interface InventoryItemRecord {
   quantity: number;
   /** 排他ロック（自動編成や誤削除から保護する想定） */
   locked: boolean;
-  /** 予約先PT名（空文字なら未予約） */
+  /** 予約先PT名（空文字なら未予約。旧データ互換の表示名） */
   reservedParty: string;
+  /** 将来のPT編成接続用。SavedParty.id（未接続なら未設定） */
+  reservedPartyId?: string | null;
   /** 自由メモ */
   note: string;
   updatedAt: number;
@@ -37,13 +41,25 @@ export interface InventoryCharacterRecord {
   subClassId: string;
   /** 既存カタログの PersonalityDef.id */
   personalityId: string;
+  /** 個性その2（旧試作データには無い） */
+  personality2Id?: string;
+  /** 性別（旧試作データには無い） */
+  sex?: CharacterSex;
+  /** 固有NPC ID（通常キャラは未設定/null） */
+  npcId?: string | null;
+  /** 固有NPCの形態ID */
+  npcFormId?: string | null;
+  /** 素の能力値の手入力上書き（保存ビルドから引き継ぐ） */
+  baseStats?: VerifiedStats;
   level: number;
   /** 役割ラベル（例: 壁 / 物理 / 回復 / トレハン） */
   roleTag: string;
   /** 排他ロック */
   locked: boolean;
-  /** 予約先PT名（空文字なら未予約） */
+  /** 予約先PT名（空文字なら未予約。旧データ互換の表示名） */
   reservedParty: string;
+  /** 将来のPT編成接続用。SavedParty.id（未接続なら未設定） */
+  reservedPartyId?: string | null;
   /** 保存済みビルドIDへの任意参照（読み取り専用リンク想定） */
   sourceBuildId?: string;
   note: string;

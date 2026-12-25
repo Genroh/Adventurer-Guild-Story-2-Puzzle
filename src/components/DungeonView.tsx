@@ -7,7 +7,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createDungeonSampleStore } from '../data/dungeonMock';
 import type {
   DungeonEnemySlot,
@@ -19,6 +19,7 @@ import type {
 import {
   emptyDungeonStore,
   loadDungeonStore,
+  normalizeDungeonStore,
   saveDungeonStore,
 } from '../utils/dungeonStorage';
 
@@ -44,13 +45,8 @@ function parseNullableNumber(raw: string): number | null {
 }
 
 export function DungeonView() {
-  const [store, setStore] = useState<DungeonStore>(() => {
-    return loadDungeonStore() ?? createDungeonSampleStore();
-  });
-  const [selectedId, setSelectedId] = useState<string | null>(() => {
-    const init = loadDungeonStore() ?? createDungeonSampleStore();
-    return init.dungeons[0]?.id ?? null;
-  });
+  const [store, setStore] = useState<DungeonStore>(() => loadDungeonStore() ?? emptyDungeonStore());
+  const [selectedId, setSelectedId] = useState<string | null>(() => store.dungeons[0]?.id ?? null);
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | DungeonKind>('all');
   const [notice, setNotice] = useState<string | null>(null);
@@ -58,7 +54,12 @@ export function DungeonView() {
   const [jsonText, setJsonText] = useState('');
   const [newTagText, setNewTagText] = useState('');
 
+  const skipFirstSave = useRef(true);
   useEffect(() => {
+    if (skipFirstSave.current) {
+      skipFirstSave.current = false;
+      return;
+    }
     saveDungeonStore(store);
   }, [store]);
 
@@ -147,6 +148,22 @@ export function DungeonView() {
     }));
   }
 
+  function handleGenerateFloors(dungeon: DungeonRecord) {
+    const total = Math.max(1, dungeon.totalFloors);
+    if (!window.confirm(`${total}階層分の空枠を生成しますか？既存の階層データは残し、不足分だけ追加します。実データは入りません。`)) return;
+    updateDungeon(dungeon.id, (d) => {
+      const existing = new Set(d.floors.map((f) => f.floor));
+      const added: DungeonFloorEntry[] = [];
+      for (let floor = 1; floor <= total; floor += 1) {
+        if (!existing.has(floor)) {
+          added.push({ id: makeId('fl'), floor, title: `${floor}F（未照合）`, enemies: [], note: '' });
+        }
+      }
+      return { ...d, floors: [...d.floors, ...added].sort((a, b) => a.floor - b.floor) };
+    });
+    setNotice(`${total}階層分の枠を用意しました（敵データは未入力です）`);
+  }
+
   function handleAddEnemy(dungeonId: string, floorId: string) {
     const enemy: DungeonEnemySlot = {
       id: makeId('en'),
@@ -159,6 +176,13 @@ export function DungeonView() {
       eva: null,
       mag: null,
       mdef: null,
+      count: null,
+      race: '',
+      className: '',
+      resistances: '',
+      statusEffects: '',
+      specialActions: '',
+      titleMultiplierNote: '',
       traits: '',
     };
     updateDungeon(dungeonId, (d) => ({
@@ -178,24 +202,25 @@ export function DungeonView() {
   }
 
   function handleImportJson() {
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(jsonText) as Partial<DungeonStore>;
-      if (!parsed || !Array.isArray(parsed.dungeons)) {
-        setNotice('JSON形式が不正です（dungeons 配列が必要です）');
-        return;
-      }
-      const next: DungeonStore = {
-        version: 1,
-        dungeons: parsed.dungeons,
-        isSampleLoaded: false,
-      };
-      setStore(next);
-      setSelectedId(next.dungeons[0]?.id ?? null);
-      setShowJson(false);
-      setNotice(`取り込み完了（${next.dungeons.length}件）`);
+      parsed = JSON.parse(jsonText);
     } catch {
-      setNotice('JSONの解析に失敗しました');
+      setNotice('JSONの解析に失敗しました。既存データは変更していません');
+      return;
     }
+    const result = normalizeDungeonStore(parsed);
+    if (!result) {
+      setNotice('JSON形式が不正です（dungeons 配列が必要です）。既存データは変更していません');
+      return;
+    }
+    const next = { ...result.store, isSampleLoaded: false };
+    const warn = result.warnings.length > 0 ? `\n注意: ${result.warnings.join(' / ')}` : '';
+    if (!window.confirm(`ダンジョン${next.dungeons.length}件で現在のカタログを上書きしますか？${warn}`)) return;
+    setStore(next);
+    setSelectedId(next.dungeons[0]?.id ?? null);
+    setShowJson(false);
+    setNotice(`取り込み完了（${next.dungeons.length}件）`);
   }
 
   function handleAddTag(dungeon: DungeonRecord) {
@@ -239,10 +264,11 @@ export function DungeonView() {
             <button
               type="button"
               onClick={() => {
+                if (store.dungeons.length > 0 && !window.confirm('現在のカタログを試作テンプレートで上書きしますか？')) return;
                 const sample = createDungeonSampleStore();
                 setStore(sample);
                 setSelectedId(sample.dungeons[0]?.id ?? null);
-                setNotice('試作枠テンプレートを読み込みました');
+                setNotice('試作枠テンプレートを読み込みました（実データではありません）');
               }}
               className="cursor-pointer whitespace-nowrap rounded-md border border-white/15 bg-[#1B2430] px-3 py-1.5 text-xs text-[#CBD5E1] hover:text-[#F8FAFC]"
             >
@@ -251,6 +277,7 @@ export function DungeonView() {
             <button
               type="button"
               onClick={() => {
+                if (!window.confirm('ダンジョン一覧を空にしますか？')) return;
                 setStore(emptyDungeonStore());
                 setSelectedId(null);
                 setNotice('ダンジョン一覧を空にしました');
@@ -262,6 +289,12 @@ export function DungeonView() {
           </div>
         </div>
       </section>
+
+      {store.isSampleLoaded && (
+        <p className="mb-4 rounded-md border border-[#D99B26]/40 bg-[#1B2430] px-4 py-2 text-xs text-[#FDE68A]">
+          ※テンプレート（サンプル）です。実データを入れる前に「全消去」してください。
+        </p>
+      )}
 
       {notice && (
         <div
@@ -617,14 +650,23 @@ export function DungeonView() {
                   <h3 className="font-display text-base font-semibold text-[#F8FAFC]">
                     階層・敵編成 ({selected.floors.length}件)
                   </h3>
-                  <button
-                    type="button"
-                    onClick={() => handleAddFloor(selected)}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#D99B26]/50 bg-[#D99B26]/15 px-2.5 py-1 text-xs font-medium text-[#FDE68A] hover:bg-[#D99B26]/25"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>階層を追加</span>
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleGenerateFloors(selected)}
+                      className="cursor-pointer rounded border border-white/15 bg-[#1B2430] px-2.5 py-1 text-xs text-[#CBD5E1] hover:border-[#D99B26]/55"
+                    >
+                      全{selected.totalFloors}階層の枠を生成
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddFloor(selected)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#D99B26]/50 bg-[#D99B26]/15 px-2.5 py-1 text-xs font-medium text-[#FDE68A] hover:bg-[#D99B26]/25"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>階層を追加</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-3">
@@ -836,27 +878,30 @@ export function DungeonView() {
                                 ))}
                               </div>
 
-                              <input
-                                type="text"
-                                value={en.traits}
-                                onChange={(e) =>
-                                  updateDungeon(selected.id, (d) => ({
-                                    ...d,
-                                    floors: d.floors.map((x) =>
-                                      x.id === fl.id
-                                        ? {
-                                            ...x,
-                                            enemies: x.enemies.map((m) =>
-                                              m.id === en.id ? { ...m, traits: e.target.value } : m
-                                            ),
-                                          }
-                                        : x
-                                    ),
-                                  }))
-                                }
-                                placeholder="耐性・状態異常・特殊行動メモ（未照合）"
-                                className="mt-2 w-full rounded border border-white/10 bg-[#0E1319] px-2 py-1 text-[11px] text-[#CBD5E1] placeholder:text-[#475569]"
-                              />
+                              <div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                                <label className="flex flex-col gap-0.5 text-[10px] text-[#64748B]">
+                                  <span>個体数</span>
+                                  <input type="number" min={1} value={en.count ?? ''} placeholder="未入力"
+                                    onChange={(e) => updateDungeon(selected.id, (d) => ({ ...d, floors: d.floors.map((x) => x.id === fl.id ? { ...x, enemies: x.enemies.map((m) => m.id === en.id ? { ...m, count: parseNullableNumber(e.target.value) } : m) } : x) }))}
+                                    className="font-mono-num rounded border border-white/10 bg-[#0E1319] px-1.5 py-0.5 text-[11px] text-[#E2E8F0] placeholder:text-[#475569]" />
+                                </label>
+                                {([
+                                  ['race', '種族・分類'],
+                                  ['className', '職業'],
+                                  ['resistances', '耐性メモ'],
+                                  ['statusEffects', '状態異常メモ'],
+                                  ['specialActions', '特殊行動メモ'],
+                                  ['titleMultiplierNote', '称号倍率メモ'],
+                                  ['traits', 'その他特性メモ'],
+                                ] as const).map(([field, label]) => (
+                                  <label key={field} className="flex flex-col gap-0.5 text-[10px] text-[#64748B]">
+                                    <span>{label}（未照合）</span>
+                                    <input type="text" value={en[field] ?? ''} placeholder="未入力"
+                                      onChange={(e) => updateDungeon(selected.id, (d) => ({ ...d, floors: d.floors.map((x) => x.id === fl.id ? { ...x, enemies: x.enemies.map((m) => m.id === en.id ? { ...m, [field]: e.target.value } : m) } : x) }))}
+                                      className="rounded border border-white/10 bg-[#0E1319] px-1.5 py-0.5 text-[11px] text-[#CBD5E1] placeholder:text-[#475569]" />
+                                  </label>
+                                ))}
+                              </div>
                             </div>
                           ))}
                         </div>
