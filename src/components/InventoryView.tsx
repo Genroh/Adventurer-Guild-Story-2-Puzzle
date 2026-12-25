@@ -157,6 +157,26 @@ export function InventoryView({
     return list.slice(0, 80);
   }, [catalogItems, pickQuery]);
 
+  // 選択中の装備が候補（先頭80件）に無いと、select の表示は先頭候補に
+  // 見えるのに state は初期値（エクスカリバー等）のまま残り、表示と
+  // 登録内容が食い違う。選択中を必ず候補へ含めて表示と state を一致させる。
+  const pickerOptions = useMemo(() => {
+    if (pickerCandidates.some((i) => i.id === newItemId)) return pickerCandidates;
+    const selected = itemMap[newItemId];
+    return selected ? [selected, ...pickerCandidates] : pickerCandidates;
+  }, [pickerCandidates, newItemId, itemMap]);
+
+  function handlePickQueryChange(value: string) {
+    setPickQuery(value);
+    const q = value.trim().toLowerCase();
+    if (!q) return;
+    const first = catalogItems.find(
+      (i) => i.name.toLowerCase().includes(q) || i.category.includes(q)
+    );
+    // 絞り込み結果の先頭を選択状態にし、表示どおりの装備が登録されるようにする
+    if (first) setNewItemId(first.id);
+  }
+
   // Item metrics
   const itemStats = useMemo(() => {
     let totalQty = 0;
@@ -913,7 +933,7 @@ export function InventoryView({
                     <input
                       type="text"
                       value={pickQuery}
-                      onChange={(e) => setPickQuery(e.target.value)}
+                      onChange={(e) => handlePickQueryChange(e.target.value)}
                       placeholder="例: 刀 / ロイヤル"
                       className="rounded border border-white/15 bg-[#0E1319] px-2 py-1.5 text-xs text-[#F1F5F9]"
                     />
@@ -926,7 +946,7 @@ export function InventoryView({
                       onChange={(e) => setNewItemId(e.target.value)}
                       className="rounded border border-white/15 bg-[#0E1319] px-2 py-1.5 text-xs text-[#F1F5F9]"
                     >
-                      {pickerCandidates.map((i) => (
+                      {pickerOptions.map((i) => (
                         <option key={i.id} value={i.id}>
                           [{i.category}] {i.name}
                         </option>
