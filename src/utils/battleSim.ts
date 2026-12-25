@@ -1,5 +1,8 @@
 /**
- * 伝説バベル1階層 戦闘シミュレーター（モンテカルロ）第1版。
+ * 伝説バベル1階層 戦闘シミュレーター（モンテカルロ）。
+ * 精密化第1段（2026-12-26）: 初撃/追加ダメージボーナス、劣化、隊列補正、
+ * ブレス威力表、防御時回復、ヒット数基準のダメージ減衰、結界の状態異常1/3、
+ * 混乱標的への自分包含をWiki本文準拠で反映。
  *
  * 出典: Wiki「戦闘データ」https://wikiwiki.jp/guildmono2/%E6%88%A6%E9%97%98%E3%83%87%E3%83%BC%E3%82%BF
  * （2026-12-26照合）。Wikiは二次情報で、実機と食い違う場合は実機優先。
@@ -17,7 +20,7 @@ export const BATTLE_SIM_APPROXIMATIONS: string[] = [
   '行動速度の基本式（Wiki画像式・本文未取得）: 敏捷×乱数B×速度補正スキル倍率で近似',
   '命中率の基本式（Wiki画像式・本文未取得）: 命中/(命中+回避) を最低/最高命中率で制限して近似。攻撃回数減衰とHP残量による回避低下はWiki記載どおり',
   '物理ダメージ基本式（Wiki画像式・本文未取得）: (攻撃力×乱数A−防御力×乱数A×(必殺時0.5)+追加ダメージ)×攻撃威力×隊列補正×攻撃回数補正×物理耐性 で近似',
-  'ブレスダメージ基本式（Wiki画像式・本文未取得）: 敵は敵マスターのブレス威力、味方は体力・Lv・ブレス威力%から推定し、乱数B・HP割合・強烈なブレス1.8倍・ブレス耐性を適用',
+  'ブレスダメージ基本式（Wiki画像式・本文未取得）: 敵は敵マスターのブレス威力、味方は本文の基本威力表（Lv別、Lv95超は外挿近似）×(体力/10)²×(1+ブレス威力%)で算出し、乱数B・HP割合・強烈なブレス1.8倍・ブレス耐性を適用',
   '状態異常付与率（Wiki画像式・本文未取得）: 眠り攻撃10%/スリープクラウド50%/精神攻撃10%を基礎とし、耐性%と運で減衰する近似',
   '味方の使用魔法は職業とLvから推定（魔法使い系/僧侶系）。装備スキルによる呪文習得・回数増加は未反映',
   'シールドバリア/マジックバリア/アタックアップの効果量はWiki本文未確認のため、物理/魔法被ダメージ0.8倍・攻撃威力1.2倍で近似',
@@ -27,11 +30,13 @@ export const BATTLE_SIM_APPROXIMATIONS: string[] = [
 
 export const BATTLE_SIM_UNIMPLEMENTED: string[] = [
   '追撃・反撃・再攻撃（魔法支援/達人/殺意/必殺連撃等）の大半',
-  '格闘戦、パリィ・大盾、かばう、食いしばり、劣化、加速',
+  '格闘戦、パリィ・大盾、かばう、食いしばり、加速',
+  '破壊魔法の劣化係数（係数表が画像のため、マスターのファイヤーボール10%・マジックアロー5%のみ本文例から反映）',
+  '敵の追加ダメージ実数値（敵マスター未抽出のため現在0。敵個別ページの「追加 実数値」の再抽出が必要）',
+  '眠りの物理被弾時起床率（Wiki要調査）、結界が混乱確率に効くか（Wiki不明）',
   '先制行動・ターン終了時行動の特殊攻撃（光の斬撃、招雷、熱風等）',
   '種族特効、ブースト、トランス等の戦闘中補正スキル',
   '石化・毒・暴走・吸血衝動、即時蘇生・デスマーチ・活性蘇生',
-  '初撃ボーナス・追加ダメージボーナス（Wiki表はあるが掛け順未確定のため未反映）',
   '味方の呪文倍率スキル、増幅Lv、連続詠唱・剣と魔法',
   '45Fエルダー軍団の称号別内訳、14F軍隊アリ増援（カタログ注記どおり未確認）',
 ];
@@ -137,12 +142,17 @@ interface Combatant {
   mageSpells: string[];
   priestSpells: string[];
   spellUses: Record<string, number>;
+  spellUseCaps: Record<string, number>;
+  /** 劣化%（防御力・魔法防御力・回避能力がこの割合だけ減少） */
+  degradationPct: number;
   breathKinds: number;
   breathUses: number;
   breathPower: number;
   actionsPerTurn: number;
   speedMult: number;
+  melee: boolean;
   ranged: boolean;
+  bothUse: boolean;
   meleeApt: boolean;
   rangedApt: boolean;
   sleepAttack: boolean;
@@ -230,6 +240,34 @@ function parseSpellUses(spellsText: string, names: string[]): { known: string[];
 const ALL_MAGE = [...Object.keys(MAGE_SPELLS), 'スリープクラウド', 'アタックアップ'];
 const ALL_PRIEST = ['ヒール', 'ヒールプラス', 'フルヒール', 'パーティヒール', 'キュア', 'シールドバリア', 'マジックバリア'];
 
+function attackMethodFlags(skills: string[]): { melee: boolean; ranged: boolean; bothUse: boolean } {
+  const has = (needle: string) =>
+    skills.some((s) => s.includes(needle) && !s.includes('適正'));
+  return {
+    melee: has('近距離攻撃'),
+    ranged: has('遠距離攻撃'),
+    bothUse: skills.some((s) => s.includes('遠近両用')),
+  };
+}
+
+/** ブレス基本威力（Wiki表: Lv5=35〜Lv95=855。表外は補間/外挿近似） */
+function breathBasePower(level: number): number {
+  const table: [number, number][] = [
+    [5, 35], [15, 75], [25, 135], [35, 200], [45, 280],
+    [55, 370], [65, 475], [75, 585], [85, 715], [95, 855],
+  ];
+  if (level <= table[0][0]) return table[0][1] * (level / table[0][0]);
+  for (let i = 1; i < table.length; i++) {
+    if (level <= table[i][0]) {
+      const [lv0, v0] = table[i - 1];
+      const [lv1, v1] = table[i];
+      return v0 + ((v1 - v0) * (level - lv0)) / (lv1 - lv0);
+    }
+  }
+  // Lv95超は表への二次近似で外挿（要検証）
+  return 0.0597 * level * level + 3.14 * level + 17.1;
+}
+
 function enemyCombatant(master: EnemyMasterRecord, position: number, suffix: string): Combatant {
   const lg = master.legendary;
   const skills = parseEnemySkills(master);
@@ -257,7 +295,7 @@ function enemyCombatant(master: EnemyMasterRecord, position: number, suffix: str
     mag: lg.mag ?? 0,
     heal: lg.heal ?? 0,
     mdef: lg.mdef ?? 0,
-    additionalDamage: 0,
+    additionalDamage: lg.additionalDamage ?? 0,
     atkPower: lg.atkPower ?? 1,
     critPower: lg.critPower ?? 1,
     magPower: lg.magPower ?? 1,
@@ -280,6 +318,8 @@ function enemyCombatant(master: EnemyMasterRecord, position: number, suffix: str
     mageSpells: mage.known,
     priestSpells: priest.known,
     spellUses: { ...mage.uses, ...priest.uses },
+    spellUseCaps: { ...mage.uses, ...priest.uses },
+    degradationPct: 0,
     breathKinds,
     breathUses: breathKinds,
     breathPower: master.breathPower ?? 0,
@@ -289,7 +329,7 @@ function enemyCombatant(master: EnemyMasterRecord, position: number, suffix: str
         ? 2
         : 1,
     speedMult: speedMultFromSkills(skills),
-    ranged: skills.some((s) => s.includes('遠距離攻撃')),
+    ...attackMethodFlags(skills),
     meleeApt: skills.some((s) => s.includes('近距離攻撃適正')),
     rangedApt: skills.some((s) => s.includes('遠距離攻撃適正')),
     sleepAttack: skills.some((s) => s.includes('眠り攻撃')),
@@ -330,11 +370,10 @@ function allyCombatant(input: BattleAllyInput, position: number): Combatant {
   const spellUses: Record<string, number> = {};
   for (const name of [...mageSpells, ...priestSpells]) spellUses[name] = 1;
   const breathKinds = skills.filter((x) => /ブレス/.test(x) && !/結界|耐性|弱い|強い|軽減|強化|増幅/.test(x)).length;
-  // ブレス威力推定: 体力²/25 × (1+Lv依存×1.5) × 5 × (1+ブレス威力%/100)。Lv依存は近似。
-  const lvFactorApprox = Math.min(40, input.level / 4);
+  // ブレス威力: 本文の基本威力表（Lv別）× 体力倍率(体力/10)² × (1+ブレス威力%/100)
   const breathPower =
     breathKinds > 0
-      ? ((s.vit * s.vit) / 25) * (1 + lvFactorApprox * 1.5) * 5 * (1 + a.breathAmpPct / 100)
+      ? breathBasePower(input.level) * Math.pow(s.vit / 10, 2) * (1 + a.breathAmpPct / 100)
       : 0;
   const cut = (needle: string) => {
     let pct = 0;
@@ -409,6 +448,8 @@ function allyCombatant(input: BattleAllyInput, position: number): Combatant {
     mageSpells,
     priestSpells,
     spellUses,
+    spellUseCaps: { ...spellUses },
+    degradationPct: 0,
     breathKinds: Math.min(3, breathKinds),
     breathUses: Math.min(3, breathKinds),
     breathPower,
@@ -420,7 +461,7 @@ function allyCombatant(input: BattleAllyInput, position: number): Combatant {
           ? 2
           : 1,
     speedMult: speedMultFromSkills(skills),
-    ranged: skills.some((x) => x.includes('遠距離攻撃')),
+    ...attackMethodFlags(skills),
     meleeApt: skills.some((x) => x.includes('近距離攻撃適正')),
     rangedApt: skills.some((x) => x.includes('遠距離攻撃適正')),
     sleepAttack: skills.some((x) => x.includes('眠り攻撃')),
@@ -478,21 +519,83 @@ function pickTarget(st: BattleState, targets: Combatant[]): Combatant | null {
   return pool[pool.length - 1];
 }
 
-/** 隊列の攻撃補正（Wiki式） */
+/** 隊列の攻撃補正（Wiki計算式表: ペナルティ×ボーナス） */
 function formationMult(actor: Combatant, alliesOfActor: Combatant[]): number {
   const living = alive(alliesOfActor);
   const front = living.filter((c) => c.position < actor.position).length;
   const back = living.filter((c) => c.position > actor.position).length;
-  const melee = !actor.ranged;
+  const mixed = actor.melee && actor.ranged;
+  const rangedOnly = actor.ranged && !actor.melee;
   let penalty: number;
-  if (actor.meleeApt && actor.rangedApt) penalty = Math.pow(0.85, front + back);
-  else if (melee) penalty = Math.pow(0.85, front);
-  else penalty = Math.pow(0.85, back);
+  if (actor.bothUse) penalty = 0.8;
+  else if (mixed) penalty = Math.pow(0.85, front + back);
+  else if (rangedOnly) penalty = Math.pow(0.85, back);
+  else penalty = Math.pow(0.85, front); // 近距離のみ・どちらも無し
   let bonus = 1;
-  if (actor.meleeApt && actor.rangedApt) bonus = Math.pow(1.05, front + back);
-  else if (melee && actor.meleeApt) bonus = Math.pow(1.05, back);
-  else if (!melee && actor.rangedApt) bonus = Math.pow(1.05, front);
+  if (actor.meleeApt && actor.rangedApt) {
+    bonus = mixed ? Math.pow(1.05, front + back) : rangedOnly ? Math.pow(1.05, front) : Math.pow(1.05, back);
+  } else if (actor.meleeApt && !rangedOnly) {
+    bonus = Math.pow(1.05, back);
+  } else if (actor.rangedApt && (mixed || rangedOnly)) {
+    bonus = Math.pow(1.05, front);
+  }
   return penalty * bonus;
+}
+
+/** 劣化を反映した実効値（防御力・魔法防御力・回避能力） */
+function degraded(value: number, c: Combatant): number {
+  return value * (1 - c.degradationPct / 100);
+}
+
+/** 物理攻撃ヒットによる劣化（Wiki: <10%は1発0.5%、<30%は0.3%、>=30%は残装甲の0.1%） */
+function applyPhysicalDegradation(target: Combatant) {
+  const d = target.degradationPct;
+  if (d < 10) target.degradationPct = d + 0.5;
+  else if (d < 30) target.degradationPct = d + 0.3;
+  else target.degradationPct = 100 - (100 - d) * (1 - 0.001);
+}
+
+/** 残装甲のn%を破壊する劣化（破壊魔法・アシッドブレス式） */
+function applyArmorBreak(target: Combatant, pct: number) {
+  target.degradationPct = 100 - (100 - target.degradationPct) * (1 - pct / 100);
+}
+
+/**
+ * 初撃ボーナス倍率（Wiki倍率表から再構成）。
+ * 攻-防x3 が 500k(k+1) 以上で 1+0.1k 倍（k=1:1000→1.1、k=10:55000→2.0、k=24:300000→3.4）。
+ */
+function firstStrikeBonus(atk: number, def: number): number {
+  const diff = atk - def * 3;
+  if (diff < 1000) return 1;
+  const k = Math.floor((-500 + Math.sqrt(250000 + 2000 * diff)) / 1000);
+  return 1 + 0.1 * Math.max(0, k);
+}
+
+/**
+ * 追加ダメージボーナス倍率（Wiki倍率表から再構成、表の全行と一致）。
+ * 同じ敵へのn発目（n>=11）、t=n-10（21発目以降は伸び半分、10発刻みで更に半分）。
+ * 倍率 = (1+0.1t) × min(1+0.1t, 1+有効差/60000)。
+ * 有効差 = 命中-回避x3（60000超は超過分の1/10。Wiki「60000以上は60000刻みで0.1」）。
+ */
+function additionalDamageBonus(hit: number, eva: number, nthHitOnTarget: number): number {
+  if (nthHitOnTarget < 11) return 1;
+  let t = nthHitOnTarget - 10;
+  if (t > 10) {
+    let eff = 10;
+    let rest = t - 10;
+    let scale = 0.5;
+    while (rest > 0) {
+      const chunk = Math.min(10, rest);
+      eff += chunk * scale;
+      rest -= chunk;
+      scale /= 2;
+    }
+    t = eff;
+  }
+  const diff = hit - eva * 3;
+  const effDiff = diff <= 60000 ? diff : 60000 + (diff - 60000) / 10;
+  const mult = (1 + 0.1 * t) * Math.min(1 + 0.1 * t, 1 + effDiff / 60000);
+  return Math.max(1, mult);
 }
 
 function applyBarrier(st: BattleState, target: Combatant, kind: BarrierKind, damage: number): number {
@@ -504,7 +607,13 @@ function applyBarrier(st: BattleState, target: Combatant, kind: BarrierKind, dam
   return damage;
 }
 
-function dealDamage(st: BattleState, target: Combatant, damage: number, kind: BarrierKind): number {
+function dealDamage(
+  st: BattleState,
+  target: Combatant,
+  damage: number,
+  kind: BarrierKind
+): { dmg: number; barrierUsed: boolean } {
+  const barrierUsed = st.barriers[target.side][kind] > 0;
   let dmg = applyBarrier(st, target, kind, damage);
   if (target.defending) dmg /= 2;
   if (kind === 'phys' && target.shieldBarrier) dmg *= 0.8;
@@ -512,7 +621,7 @@ function dealDamage(st: BattleState, target: Combatant, damage: number, kind: Ba
   dmg = Math.max(0, Math.floor(dmg));
   target.hp = Math.max(0, target.hp - dmg);
   if (target.hp === 0) tryRescue(st, target);
-  return dmg;
+  return { dmg, barrierUsed };
 }
 
 function tryRescue(st: BattleState, fallen: Combatant) {
@@ -536,10 +645,26 @@ function tryRescue(st: BattleState, fallen: Combatant) {
   }
 }
 
-function statusChance(st: BattleState, basePct: number, target: Combatant, resistPct: number): boolean {
-  // 近似: 基礎率 × 耐性% × 運補正
+function statusChance(
+  st: BattleState,
+  basePct: number,
+  target: Combatant,
+  resistPct: number,
+  barrierKind?: BarrierKind,
+  barrierAlreadyUsed = false
+): boolean {
+  // 近似: 基礎率 × 耐性% × 運補正。結界が効いた攻撃は状態異常確率も1/3（Wiki結界）。
+  // 混乱への結界効果はWiki不明のため、呼び出し側で barrierKind を渡さない。
+  let barrierFactor = 1;
+  if (barrierKind) {
+    if (barrierAlreadyUsed) barrierFactor = 1 / 3;
+    else if (st.barriers[target.side][barrierKind] > 0) {
+      st.barriers[target.side][barrierKind] -= 1;
+      barrierFactor = 1 / 3;
+    }
+  }
   const luckFactor = Math.max(0.05, (100 - (target.base.luk - 10) * 2) / 100);
-  const pct = Math.min(95, basePct * (resistPct / 100) * luckFactor);
+  const pct = Math.min(95, basePct * (resistPct / 100) * luckFactor * barrierFactor);
   return st.rng() * 100 < pct;
 }
 
@@ -548,6 +673,7 @@ function physicalAttack(st: BattleState, actor: Combatant, foes: Combatant[]) {
   const form = formationMult(actor, sideList(st, actor.side));
   let total = 0;
   let hitCount = 0;
+  const hitsOnTarget = new Map<Combatant, number>();
   const doubleSword = hasSkill(actor, '双剣');
   for (let i = 0; i < actor.hits; i++) {
     const target = pickTarget(st, foes);
@@ -555,8 +681,10 @@ function physicalAttack(st: BattleState, actor: Combatant, foes: Combatant[]) {
     // 命中精度減衰: 2撃目60%、以降×0.9（双剣は1撃遅れ）
     const decayIndex = doubleSword ? Math.max(0, i - 1) : i;
     const hitDecay = decayIndex === 0 ? 1 : 0.6 * Math.pow(0.9, decayIndex - 1);
-    const dmgDecay = hasSkill(actor, '連続攻撃') ? 1 : i <= 1 ? 1 : Math.pow(0.9, i - 1);
-    const evaEff = target.eva * (target.asleep ? 1 / 3 : 1) * (0.5 + 0.5 * (target.hp / target.maxHp));
+    const evaEff =
+      degraded(target.eva, target) *
+      (target.asleep ? 1 / 3 : 1) *
+      (0.5 + 0.5 * (target.hp / target.maxHp));
     const hitEff = actor.hit * hitDecay;
     // 近似命中率 + 最低/最高命中率（Wiki補正）
     let minHit = 5;
@@ -571,19 +699,34 @@ function physicalAttack(st: BattleState, actor: Combatant, foes: Combatant[]) {
     const rate = Math.min(100 - minEva, Math.max(minHit, rawRate));
     if (st.rng() * 100 >= rate) continue;
     hitCount += 1;
+    const nthOnTarget = (hitsOnTarget.get(target) ?? 0) + 1;
+    hitsOnTarget.set(target, nthOnTarget);
+    // ダメージ減衰はヒット数基準: 2ヒット目まで等倍、3ヒット目から×0.9（連続攻撃で無効）
+    const dmgDecay =
+      hasSkill(actor, '連続攻撃') || hitCount <= 2 ? 1 : Math.pow(0.9, hitCount - 2);
     const atkRoll = actor.atk * randA(st.rng, actor.base.luk);
-    const defRoll = target.def * randA(st.rng, target.base.luk) * (crit ? 0.5 : 1);
+    const defNow = degraded(target.def, target);
+    const defRoll = defNow * randA(st.rng, target.base.luk) * (crit ? 0.5 : 1);
+    // 初撃ボーナス: 1撃目のみ、防御力を上回った威力部分を増幅（乱数前・劣化込みの攻防で判定）
+    let atkPart = atkRoll - defRoll;
+    if (i === 0 && atkPart > 0) atkPart *= firstStrikeBonus(actor.atk, defNow);
+    // 追加ダメージボーナス: 同じ敵への11ヒット目以降に追加ダメージを増幅
+    const addPart =
+      actor.additionalDamage *
+      additionalDamageBonus(actor.hit, degraded(target.eva, target), nthOnTarget);
     let dmg =
-      (atkRoll - defRoll + actor.additionalDamage) *
+      (atkPart + addPart) *
       actor.atkPower *
       (actor.attackUp ? 1.2 : 1) *
       form *
       dmgDecay *
       target.physResist;
     if (crit) dmg *= actor.critPower;
-    total += dealDamage(st, target, dmg, 'phys');
+    const dealt = dealDamage(st, target, dmg, 'phys');
+    total += dealt.dmg;
+    applyPhysicalDegradation(target);
     if (target.hp > 0 && actor.sleepAttack && !target.asleep) {
-      if (statusChance(st, 10, target, target.sleepResistPct)) {
+      if (statusChance(st, 10, target, target.sleepResistPct, 'phys', dealt.barrierUsed)) {
         target.asleep = true;
         logLine(st, `  ${target.name}は眠ってしまった`);
       }
@@ -608,7 +751,7 @@ function magicAttack(st: BattleState, actor: Combatant, foes: Combatant[], spell
     const targets = alive(foes).sort((a, b) => a.position - b.position).slice(0, range);
     let slept = 0;
     for (const t of targets) {
-      if (!t.asleep && statusChance(st, 50, t, t.sleepResistPct)) {
+      if (!t.asleep && statusChance(st, 50, t, t.sleepResistPct, 'magic')) {
         t.asleep = true;
         slept += 1;
       }
@@ -635,7 +778,7 @@ function magicAttack(st: BattleState, actor: Combatant, foes: Combatant[], spell
     if (target.hp <= 0) continue;
     const rA = randA(st.rng, actor.base.luk);
     const rB = randB(st.rng, actor.base.luk);
-    const mdef = target.mdef * (spell === 'ニュークリア' ? 0.5 : 1);
+    const mdef = degraded(target.mdef, target) * (spell === 'ニュークリア' ? 0.5 : 1);
     const body = actor.mag * rA * def.coef - mdef * rA * 0.5 + addDmg;
     const pierce = (actor.mag * 0.1 + addDmg * 0.2) * rB * (spell === 'ニュークリア' ? 1.5 : 1);
     const dmg =
@@ -643,7 +786,13 @@ function magicAttack(st: BattleState, actor: Combatant, foes: Combatant[], spell
       actor.magPower *
       target.magicResist *
       (target.spellResist[def.element] ?? 1);
-    total += dealDamage(st, target, Math.max(0, dmg), 'magic');
+    total += dealDamage(st, target, Math.max(0, dmg), 'magic').dmg;
+    // 破壊魔法: 係数表は画像のため、本文例で確定できるマスター分のみ反映
+    if (hasSkill(actor, '破壊魔法')) {
+      const isMaster = actor.skills.some((x) => x.includes('魔法使いマスター'));
+      if (isMaster && spell === 'ファイヤーボール') applyArmorBreak(target, 10);
+      else if (isMaster && spell === 'マジックアロー') applyArmorBreak(target, 5);
+    }
   }
   logLine(st, `${actor.name}の${spell}: 合計${total}ダメージ`);
 }
@@ -664,7 +813,7 @@ function breathAttack(st: BattleState, actor: Combatant, foes: Combatant[]) {
       (actor.hp / actor.maxHp) *
       (strong ? 1.8 : 1) *
       target.breathResist;
-    total += dealDamage(st, target, dmg, 'breath');
+    total += dealDamage(st, target, dmg, 'breath').dmg;
   }
   logLine(st, `${actor.name}の${strong ? '強烈な' : ''}ブレス: 合計${total}ダメージ`);
 }
@@ -719,6 +868,45 @@ function priestAction(st: BattleState, actor: Combatant): boolean {
     return true;
   }
   return false;
+}
+
+/** 防御行動: 被ダメージ1/2＋ブレス/魔法回数回復・防御結界・劣化修復（Wiki防御行動） */
+function defendAction(st: BattleState, actor: Combatant) {
+  actor.defending = true;
+  if (actor.breathKinds > 0) actor.breathUses += 1; // 1種類・1回分（上限なし）
+  if (hasSkill(actor, '防御回復')) {
+    const recoverable = Object.keys(actor.spellUses).filter(
+      (n) => actor.spellUses[n] < (actor.spellUseCaps[n] ?? 1)
+    );
+    if (recoverable.length > 0) {
+      const name = recoverable[Math.floor(st.rng() * recoverable.length)];
+      actor.spellUses[name] += 1;
+    }
+  }
+  for (const [needle, kind] of [
+    ['防御結界(物理)', 'phys'],
+    ['防御結界(魔法)', 'magic'],
+    ['防御結界(ブレス)', 'breath'],
+  ] as [string, BarrierKind][]) {
+    if (hasSkill(actor, needle)) st.barriers[actor.side][kind] += 1; // 加算ルール
+  }
+  repairDegradation(st, actor);
+  logLine(st, `${actor.name}は防御した`);
+}
+
+/** 劣化修復機能Lv◯: Lv%〜3Lv%回復（最高Lvのみ、修復機能強化で増量） */
+function repairDegradation(st: BattleState, actor: Combatant) {
+  let maxLv = 0;
+  let enhancePct = 0;
+  for (const s of actor.skills) {
+    const m = s.match(/劣化修復機能Lv(\d+)/);
+    if (m) maxLv = Math.max(maxLv, Number(m[1]));
+    const e = s.match(/\[\+(\d+(?:\.\d+)?)%\]修復機能強化/);
+    if (e) enhancePct += Number(e[1]);
+  }
+  if (maxLv <= 0 || actor.degradationPct <= 0) return;
+  const amount = (maxLv + st.rng() * 2 * maxLv) * (1 + enhancePct / 100);
+  actor.degradationPct = Math.max(0, actor.degradationPct - amount);
 }
 
 type ActionKind = 'breath' | 'priest' | 'mage' | 'physical' | 'defend';
@@ -784,7 +972,9 @@ function runBattle(
     // 10ターン目に呪文使用回数+1回復
     if (turn === 10) {
       for (const c of [...allies, ...enemies]) {
-        for (const name of Object.keys(c.spellUses)) c.spellUses[name] += 1;
+        for (const name of Object.keys(c.spellUses)) {
+          c.spellUses[name] = Math.min(c.spellUseCaps[name] ?? 1, c.spellUses[name] + 1);
+        }
       }
     }
     // 自動結界Lv◯: ◯ターン目に◯枚（近似解釈）
@@ -843,13 +1033,16 @@ function runBattle(
         }
         continue;
       }
+      // 混乱時: 物理は敵味方両方（自分含む）、魔法は味方のみ（自分含む）、ブレス無影響
       const foes = actor.confused
-        ? [...allies, ...enemies].filter((c) => c !== actor)
+        ? [...allies, ...enemies]
         : actor.side === 'ally'
           ? enemies
           : allies;
       const choice = chooseAction(st, actor);
-      if (choice.kind === 'breath') {
+      if (choice.kind === 'defend') {
+        defendAction(st, actor);
+      } else if (choice.kind === 'breath') {
         breathAttack(st, actor, foes);
       } else if (choice.kind === 'priest' && !actor.confused) {
         if (!priestAction(st, actor)) physicalAttack(st, actor, foes);
@@ -874,6 +1067,7 @@ function runBattle(
           }
         }
       }
+      if (hasSkill(c, '自動劣化修復')) repairDegradation(st, c);
       if (c.confused && rng() < 0.5) c.confused = false;
     }
 

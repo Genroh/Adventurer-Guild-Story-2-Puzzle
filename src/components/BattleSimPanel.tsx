@@ -61,7 +61,7 @@ export function BattleSimPanel({ allies, partyName }: BattleSimPanelProps) {
       </h2>
       <p className="mt-1 text-xs leading-relaxed text-slate-400">
         選択中PT「{partyName}」で伝説のバベルの塔の指定階層をモンテカルロ試行します。
-        Wiki「戦闘データ」準拠の第1版で、画像式で未取得の部分は近似です（下部の注記参照）。
+        Wiki「戦闘データ」準拠（精密化第1段反映）で、画像式で未取得の部分は近似です（下部の注記参照）。
         保存データは変更しません。
       </p>
 

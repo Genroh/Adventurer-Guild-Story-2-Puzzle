@@ -79,6 +79,8 @@ export interface EnemyMasterStats {
   def: number | null;
   eva: number | null;
   mdef: number | null;
+  /** 追加ダメージ実数値（敵個別ページ「追加 実数値」。未抽出はnull/undefined） */
+  additionalDamage?: number | null;
   atkPower?: number | null;
   critPower?: number | null;
   magPower?: number | null;
