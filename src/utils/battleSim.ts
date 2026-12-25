@@ -3,6 +3,11 @@
  * 精密化第1段（2026-12-26）: 初撃/追加ダメージボーナス、劣化、隊列補正、
  * ブレス威力表、防御時回復、ヒット数基準のダメージ減衰、結界の状態異常1/3、
  * 混乱標的への自分包含をWiki本文準拠で反映。
+ * 精密化第2段（2026-12-26）: キャラ別行動率（ブレス30〜70%制限・防御選択）、
+ * 僧侶魔法の使用条件（キュア>回復>バリア）、習得魔法の実データ化
+ * （[Lv◯]魔法使い/僧侶魔法・[習得]/[忘却]/[◯回]スキルから導出、
+ * 魔法使い魔法の選択重み1:3:5:…、バリア半減・アタックアップ1.6倍のPT全体化）。
+ * 出典追加: Wiki「魔法使い／僧侶魔法一覧」。
  *
  * 出典: Wiki「戦闘データ」https://wikiwiki.jp/guildmono2/%E6%88%A6%E9%97%98%E3%83%87%E3%83%BC%E3%82%BF
  * （2026-12-26照合）。Wikiは二次情報で、実機と食い違う場合は実機優先。
@@ -14,7 +19,7 @@
  */
 import { BABEL_ENEMY_MASTER, createBabelCatalogRecord } from '../data/babelCatalog';
 import type { EnemyMasterRecord } from '../types/dungeon';
-import type { PuzzleAnalysis } from '../types';
+import type { ActionRates, PuzzleAnalysis } from '../types';
 
 export const BATTLE_SIM_APPROXIMATIONS: string[] = [
   '行動速度の基本式（Wiki画像式・本文未取得）: 敏捷×乱数B×速度補正スキル倍率で近似',
@@ -22,10 +27,10 @@ export const BATTLE_SIM_APPROXIMATIONS: string[] = [
   '物理ダメージ基本式（Wiki画像式・本文未取得）: (攻撃力×乱数A−防御力×乱数A×(必殺時0.5)+追加ダメージ)×攻撃威力×隊列補正×攻撃回数補正×物理耐性 で近似',
   'ブレスダメージ基本式（Wiki画像式・本文未取得）: 敵は敵マスターのブレス威力、味方は本文の基本威力表（Lv別、Lv95超は外挿近似）×(体力/10)²×(1+ブレス威力%)で算出し、乱数B・HP割合・強烈なブレス1.8倍・ブレス耐性を適用',
   '状態異常付与率（Wiki画像式・本文未取得）: 眠り攻撃10%/スリープクラウド50%/精神攻撃10%を基礎とし、耐性%と運で減衰する近似',
-  '味方の使用魔法は職業とLvから推定（魔法使い系/僧侶系）。装備スキルによる呪文習得・回数増加は未反映',
-  'シールドバリア/マジックバリア/アタックアップの効果量はWiki本文未確認のため、物理/魔法被ダメージ0.8倍・攻撃威力1.2倍で近似',
   '結界Lv◯は「◯ターン目に◯枚」と解釈（Wiki本文では発動ターン・枚数の詳細未確認）',
-  '行動選択率は全員一律の近似（ブレス50%→僧侶魔法→魔法使い魔法70%→物理）。敵AI個別の行動率は未確認',
+  '敵の行動率は敵マスターに無いため推定（ブレス50%・僧侶100%・魔法50%・攻撃100%）。味方は保存ビルドの行動率設定（未設定は同じ既定値）を使う',
+  'パーティヒールの「全体的に満遍なくHPが減っている場合」の条件は、生存者全員が負傷し平均残HP80%以下で近似',
+  '僧侶魔法の使用条件を満たさない場合は行動を消費せず次の優先順位へ落とす解釈（Wiki本文では未明記）',
 ];
 
 export const BATTLE_SIM_UNIMPLEMENTED: string[] = [
@@ -37,6 +42,7 @@ export const BATTLE_SIM_UNIMPLEMENTED: string[] = [
   '種族特効、ブースト、トランス等の戦闘中補正スキル',
   '石化・毒・暴走・吸血衝動、即時蘇生・デスマーチ・活性蘇生',
   '味方の呪文倍率スキル、増幅Lv、連続詠唱・剣と魔法',
+  '信仰・吸精・魔力回復/魔力吸収・祈り等の呪文回数回復スキル（発動率がWiki本文未確認。知の扉・防御回復・10ターン回復は反映）',
   '45Fエルダー軍団の称号別内訳、14F軍隊アリ増援（カタログ注記どおり未確認）',
 ];
 
@@ -44,9 +50,40 @@ export const BATTLE_SIM_UNIMPLEMENTED: string[] = [
 export interface BattleAllyInput {
   name: string;
   level: number;
-  /** 現職・前職の職業名（使用魔法の推定に使う） */
+  /** 現職・前職の職業名（救出・回復結界等の職業スキル判定に使う） */
   classNames: string[];
+  /** 現職・前職の職業系統ID（マスター判定用。未指定なら名前のみで判定） */
+  mainClassId?: string;
+  subClassId?: string;
+  /** キャラ別行動率（未設定項目は既定50%） */
+  actionRates?: ActionRates;
+  /** 保存ビルドID（行動率編集の保存先。シミュレーション自体では未使用） */
+  buildId?: string;
   analysis: PuzzleAnalysis;
+}
+
+/**
+ * 行動率の既定値（%）。未設定キャラ・敵（推定）に使う。
+ * ブレスは範囲中央の50%、僧侶魔法は条件成立時のみ発動するため100%、
+ * 魔法使い魔法50%、攻撃100%（防御は攻撃率を下げた場合のみ選ばれる）。
+ */
+export const DEFAULT_ACTION_RATES: Required<ActionRates> = {
+  breathPct: 50,
+  priestPct: 100,
+  magePct: 50,
+  attackPct: 100,
+};
+
+/** 行動率を正規化する（0〜100%、ブレスのみ30〜70%制限） */
+export function normalizeActionRates(rates?: ActionRates): Required<ActionRates> {
+  const clamp = (v: number | undefined, fallback: number, lo: number, hi: number) =>
+    v == null || !Number.isFinite(v) ? fallback : Math.min(hi, Math.max(lo, v));
+  return {
+    breathPct: clamp(rates?.breathPct, DEFAULT_ACTION_RATES.breathPct, 30, 70),
+    priestPct: clamp(rates?.priestPct, DEFAULT_ACTION_RATES.priestPct, 0, 100),
+    magePct: clamp(rates?.magePct, DEFAULT_ACTION_RATES.magePct, 0, 100),
+    attackPct: clamp(rates?.attackPct, DEFAULT_ACTION_RATES.attackPct, 0, 100),
+  };
 }
 
 export interface BattleSimOptions {
@@ -163,6 +200,12 @@ interface Combatant {
   shieldBarrier: boolean;
   magicBarrier: boolean;
   attackUp: boolean;
+  /** 行動率（正規化済み） */
+  rates: Required<ActionRates>;
+  /** 救出が必ず発動するか（僧侶マスターLv70）。falseは僧侶魔法使用率で判定 */
+  rescueGuaranteed: boolean;
+  /** 回復結界の回復量倍率（賢者Lv70=2.0/マスター2.4。無ければ1） */
+  healBarrierValue: number;
   /** このターン残り行動回数（救出消費判定用） */
   actionsLeft: number;
   actedThisTurn: boolean;
@@ -238,6 +281,60 @@ function parseSpellUses(spellsText: string, names: string[]): { known: string[];
 
 const ALL_MAGE = [...Object.keys(MAGE_SPELLS), 'スリープクラウド', 'アタックアップ'];
 const ALL_PRIEST = ['ヒール', 'ヒールプラス', 'フルヒール', 'パーティヒール', 'キュア', 'シールドバリア', 'マジックバリア'];
+
+/** 魔法使い魔法（魔法Lv順）。習得Lvは 1+3×(魔法Lv-1) */
+export const MAGE_SPELL_ORDER = [
+  'マジックアロー', 'スリープクラウド', 'ファイヤーボール', 'ブリザード',
+  'アタックアップ', 'サンダーボルト', 'ニュークリア',
+];
+/** 僧侶魔法（魔法Lv順）。習得Lvは 1+3×(魔法Lv-1) */
+export const PRIEST_SPELL_ORDER = [
+  'ヒール', 'シールドバリア', 'キュア', 'ヒールプラス',
+  'マジックバリア', 'フルヒール', 'パーティヒール',
+];
+
+/**
+ * 有効スキルから習得魔法と使用回数を導出する（Wiki「魔法使い／僧侶魔法一覧」）。
+ * - [Lv◯]魔法使い魔法/[Lv◯]僧侶魔法: 魔法Lv◯以下を、キャラLvが習得Lv
+ *   （1,4,7,10,13,16,19）に達したものだけ習得
+ * - [習得]呪文名: キャラLv無関係に習得
+ * - [忘却]呪文名: 習得していても使用しない
+ * - [◯回]呪文名: 初期使用回数と上限を◯回に（複数あれば最大値）
+ * バリア/アタックアップは回数の概念が無いため上限1として扱う（再使用は条件側で防止）。
+ */
+export function deriveSpells(
+  skills: string[],
+  level: number
+): { mageSpells: string[]; priestSpells: string[]; spellUses: Record<string, number> } {
+  const maxMagicLv = (kind: string) => {
+    let max = 0;
+    for (const label of skills) {
+      const m = label.match(new RegExp(`\\[Lv(\\d+)\\]${kind}`));
+      if (m) max = Math.max(max, Number(m[1]));
+    }
+    return max;
+  };
+  const learned = (order: string[], kind: string) => {
+    const cap = maxMagicLv(kind);
+    return order.filter((name, i) => {
+      if (skills.some((x) => x.includes(`[忘却]${name}`))) return false;
+      if (skills.some((x) => x.includes(`[習得]${name}`))) return true;
+      return i + 1 <= cap && level >= 1 + 3 * i;
+    });
+  };
+  const mageSpells = learned(MAGE_SPELL_ORDER, '魔法使い魔法');
+  const priestSpells = learned(PRIEST_SPELL_ORDER, '僧侶魔法');
+  const spellUses: Record<string, number> = {};
+  for (const name of [...mageSpells, ...priestSpells]) {
+    let uses = 1;
+    for (const label of skills) {
+      const m = label.match(new RegExp(`\\[(\\d+)回\\]${name}`));
+      if (m) uses = Math.max(uses, Number(m[1]));
+    }
+    spellUses[name] = uses;
+  }
+  return { mageSpells, priestSpells, spellUses };
+}
 
 function attackMethodFlags(skills: string[]): { melee: boolean; ranged: boolean; bothUse: boolean } {
   const has = (needle: string) =>
@@ -340,6 +437,10 @@ function enemyCombatant(master: EnemyMasterRecord, position: number, suffix: str
     shieldBarrier: false,
     magicBarrier: false,
     attackUp: false,
+    // 敵の行動率はマスターに無いため推定（既定値）
+    rates: { ...DEFAULT_ACTION_RATES },
+    rescueGuaranteed: false,
+    healBarrierValue: skills.some((x) => x.includes('回復結界')) ? 2 : 1,
     actionsLeft: 0,
     actedThisTurn: false,
     deadAtTurnStart: false,
@@ -351,23 +452,7 @@ function allyCombatant(input: BattleAllyInput, position: number): Combatant {
   const a = input.analysis;
   const s = a.stats;
   const skills = a.activeSkills.map((o) => o.label);
-  const isMage = input.classNames.some((c) => ['魔法使い', '賢者', '秘法剣士'].some((n) => c.includes(n)));
-  const isPriest = input.classNames.some((c) => ['僧侶', '賢者', '君主', '修道者'].some((n) => c.includes(n)));
-  const mageSpells = isMage
-    ? ALL_MAGE.filter((name) => {
-        if (name === 'ニュークリア') return input.level >= 50;
-        if (name === 'サンダーボルト') return input.level >= 30;
-        return true;
-      })
-    : [];
-  const priestSpells = isPriest
-    ? ALL_PRIEST.filter((name) => {
-        if (name === 'パーティヒール' || name === 'フルヒール') return input.level >= 30;
-        return true;
-      })
-    : [];
-  const spellUses: Record<string, number> = {};
-  for (const name of [...mageSpells, ...priestSpells]) spellUses[name] = 1;
+  const { mageSpells, priestSpells, spellUses } = deriveSpells(skills, input.level);
   const breathKinds = skills.filter((x) => /ブレス/.test(x) && !/結界|耐性|弱い|強い|軽減|強化|増幅/.test(x)).length;
   // ブレス威力: 本文の基本威力表（Lv別）× 体力倍率(体力/10)² × (1+ブレス威力%/100)
   const breathPower =
@@ -465,13 +550,31 @@ function allyCombatant(input: BattleAllyInput, position: number): Combatant {
     rangedApt: skills.some((x) => x.includes('遠距離攻撃適正')),
     sleepAttack: skills.some((x) => x.includes('眠り攻撃')),
     mentalAttack: skills.some((x) => x.includes('精神攻撃')),
-    rescue: input.classNames.some((c) => c.includes('僧侶')) && input.level >= 70,
+    rescue:
+      (input.mainClassId === 'priest' ||
+        input.subClassId === 'priest' ||
+        input.classNames.some((c) => c.includes('僧侶'))) &&
+      input.level >= 70,
     defending: false,
     asleep: false,
     confused: false,
     shieldBarrier: false,
     magicBarrier: false,
     attackUp: false,
+    rates: normalizeActionRates(input.actionRates),
+    rescueGuaranteed:
+      input.mainClassId != null &&
+      input.mainClassId === input.subClassId &&
+      input.mainClassId === 'priest' &&
+      input.level >= 70,
+    healBarrierValue:
+      input.level >= 70 && (input.mainClassId === 'sage' || input.subClassId === 'sage')
+        ? input.mainClassId === 'sage' && input.subClassId === 'sage'
+          ? 2.4
+          : 2
+        : skills.some((x) => x.includes('回復結界'))
+          ? 2
+          : 1,
     actionsLeft: 0,
     actedThisTurn: false,
     deadAtTurnStart: false,
@@ -615,12 +718,18 @@ function dealDamage(
   const barrierUsed = st.barriers[target.side][kind] > 0;
   let dmg = applyBarrier(st, target, kind, damage);
   if (target.defending) dmg /= 2;
-  if (kind === 'phys' && target.shieldBarrier) dmg *= 0.8;
-  if (kind === 'magic' && target.magicBarrier) dmg *= 0.8;
+  // シールドバリア: 攻撃・ブレスダメージ半減 / マジックバリア: 魔法ダメージ半減
+  if ((kind === 'phys' || kind === 'breath') && target.shieldBarrier) dmg *= 0.5;
+  if (kind === 'magic' && target.magicBarrier) dmg *= 0.5;
   dmg = Math.max(0, Math.floor(dmg));
   target.hp = Math.max(0, target.hp - dmg);
   if (target.hp === 0) tryRescue(st, target);
   return { dmg, barrierUsed };
+}
+
+/** 回復結界: 所持者が生存している間、全ての回復量が2.0倍（マスター2.4倍） */
+function healBarrierMult(st: BattleState, side: Side): number {
+  return Math.max(1, ...alive(sideList(st, side)).map((c) => c.healBarrierValue));
 }
 
 function tryRescue(st: BattleState, fallen: Combatant) {
@@ -628,6 +737,8 @@ function tryRescue(st: BattleState, fallen: Combatant) {
     .filter((c) => c !== fallen && c.rescue && !c.asleep && c.actionsLeft > 0)
     .sort((a, b) => a.position - b.position);
   for (const r of rescuers) {
+    // [僧侶Lv70]救出は僧侶魔法使用率で発動判定、マスターは必ず発動
+    if (!r.rescueGuaranteed && st.rng() * 100 >= r.rates.priestPct) continue;
     const healSpell = ['フルヒール', 'ヒールプラス', 'パーティヒール', 'ヒール'].find(
       (n) => r.priestSpells.includes(n) && (r.spellUses[n] ?? 0) > 0
     );
@@ -637,7 +748,11 @@ function tryRescue(st: BattleState, fallen: Combatant) {
     const amount =
       healSpell === 'フルヒール'
         ? fallen.maxHp
-        : (r.heal + 50) * randA(st.rng, r.base.luk) * r.magPower * (healSpell === 'ヒールプラス' ? 2.5 : 1);
+        : (r.heal + 50) *
+          randA(st.rng, r.base.luk) *
+          r.magPower *
+          (healSpell === 'ヒールプラス' ? 2.5 : 1) *
+          healBarrierMult(st, r.side);
     fallen.hp = Math.min(fallen.maxHp, Math.max(1, Math.floor(amount)));
     logLine(st, `  ${r.name}の救出！ ${fallen.name}がHP${fallen.hp}で蘇生`);
     return;
@@ -716,7 +831,7 @@ function physicalAttack(st: BattleState, actor: Combatant, foes: Combatant[]) {
     let dmg =
       (atkPart + addPart) *
       actor.atkPower *
-      (actor.attackUp ? 1.2 : 1) *
+      (actor.attackUp ? 1.6 : 1) *
       form *
       dmgDecay *
       target.physResist;
@@ -817,56 +932,115 @@ function breathAttack(st: BattleState, actor: Combatant, foes: Combatant[]) {
   logLine(st, `${actor.name}の${strong ? '強烈な' : ''}ブレス: 合計${total}ダメージ`);
 }
 
-function priestAction(st: BattleState, actor: Combatant): boolean {
+type PriestPlan =
+  | { spell: 'キュア'; target: Combatant }
+  | { spell: 'パーティヒール' }
+  | { spell: 'フルヒール' | 'ヒールプラス' | 'ヒール'; target: Combatant }
+  | { spell: 'シールドバリア' | 'マジックバリア' };
+
+/**
+ * 僧侶魔法の使用条件と優先順位（Wiki戦闘データ・魔法一覧）。
+ * キュア（眠り/混乱の味方がいる）> 回復 > バリア（未使用時のみ、シールド優先）。
+ * 回復: フルヒールはHP50%以下の味方がいる場合、それ以外は70%以下。
+ * 該当者が複数ならパーティヒール、1人ならヒールプラス/フルヒール優先。
+ * 全員70%以上でも全体的に満遍なく減っていればパーティヒールを使うことがある
+ * （条件詳細はWiki未明記のため、生存者全員負傷かつ平均残HP80%以下で近似）。
+ * 条件を満たさなければ null（僧侶魔法は使用しない）。
+ */
+function planPriest(st: BattleState, actor: Combatant): PriestPlan | null {
   const friends = alive(sideList(st, actor.side));
   const usable = (n: string) => actor.priestSpells.includes(n) && (actor.spellUses[n] ?? 0) > 0;
-  // キュア最優先
-  const afflicted = friends.find((c) => c !== actor && (c.asleep || c.confused));
-  if (afflicted && usable('キュア')) {
-    actor.spellUses['キュア'] -= 1;
-    if (afflicted.asleep) afflicted.asleep = false;
-    else afflicted.confused = false;
-    logLine(st, `${actor.name}のキュア: ${afflicted.name}が回復`);
-    return true;
-  }
+  const afflicted = friends
+    .filter((c) => c.asleep || c.confused)
+    .sort((a, b) => a.position - b.position)[0];
+  if (afflicted && usable('キュア')) return { spell: 'キュア', target: afflicted };
   const hurt = friends.filter((c) => c.hp / c.maxHp <= 0.7);
   const critical = friends.filter((c) => c.hp / c.maxHp <= 0.5);
-  const healAmount = (mult: number) =>
-    Math.floor((actor.heal + 50) * randA(st.rng, actor.base.luk) * actor.magPower * mult);
-  if (hurt.length >= 2 && usable('パーティヒール')) {
-    actor.spellUses['パーティヒール'] -= 1;
-    for (const c of friends) c.hp = Math.min(c.maxHp, c.hp + healAmount(1));
-    logLine(st, `${actor.name}のパーティヒール`);
-    return true;
-  }
+  const worst = [...friends].sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+  if (hurt.length >= 2 && usable('パーティヒール')) return { spell: 'パーティヒール' };
   if (critical.length >= 1 && usable('フルヒール')) {
-    actor.spellUses['フルヒール'] -= 1;
-    const t = critical.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
-    t.hp = t.maxHp;
-    logLine(st, `${actor.name}のフルヒール: ${t.name}全回復`);
-    return true;
+    return {
+      spell: 'フルヒール',
+      target: [...critical].sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0],
+    };
   }
-  if (hurt.length >= 1 && (usable('ヒールプラス') || usable('ヒール'))) {
-    const spell = usable('ヒールプラス') ? 'ヒールプラス' : 'ヒール';
-    actor.spellUses[spell] -= 1;
-    const t = hurt.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
-    t.hp = Math.min(t.maxHp, t.hp + healAmount(spell === 'ヒールプラス' ? 2.5 : 1));
-    logLine(st, `${actor.name}の${spell}: ${t.name}を回復`);
-    return true;
+  if (hurt.length >= 1 && usable('ヒールプラス')) return { spell: 'ヒールプラス', target: worst };
+  if (hurt.length >= 1 && usable('ヒール')) return { spell: 'ヒール', target: worst };
+  if (hurt.length >= 1 && usable('パーティヒール')) return { spell: 'パーティヒール' };
+  if (
+    usable('パーティヒール') &&
+    friends.length > 1 &&
+    friends.every((c) => c.hp < c.maxHp) &&
+    friends.reduce((x, c) => x + c.hp / c.maxHp, 0) / friends.length <= 0.8
+  ) {
+    return { spell: 'パーティヒール' };
   }
-  // バリア（戦闘中1回・永続の近似）
+  // バリア: 誰か1回使えば戦闘中永続。シールドバリアがマジックバリアより優先
   const party = sideList(st, actor.side);
   if (actor.priestSpells.includes('シールドバリア') && !party.some((c) => c.shieldBarrier)) {
-    for (const c of party) c.shieldBarrier = true;
-    logLine(st, `${actor.name}のシールドバリア`);
-    return true;
+    return { spell: 'シールドバリア' };
   }
   if (actor.priestSpells.includes('マジックバリア') && !party.some((c) => c.magicBarrier)) {
-    for (const c of party) c.magicBarrier = true;
-    logLine(st, `${actor.name}のマジックバリア`);
-    return true;
+    return { spell: 'マジックバリア' };
   }
-  return false;
+  return null;
+}
+
+function priestAction(st: BattleState, actor: Combatant, plan: PriestPlan) {
+  const friends = alive(sideList(st, actor.side));
+  const healAmount = (mult: number) =>
+    Math.floor(
+      (actor.heal + 50) *
+        randA(st.rng, actor.base.luk) *
+        actor.magPower *
+        mult *
+        healBarrierMult(st, actor.side)
+    );
+  switch (plan.spell) {
+    case 'キュア': {
+      actor.spellUses['キュア'] -= 1;
+      // 眠りと混乱の両方なら、治るのはどちらか片方（ランダム）
+      if (plan.target.asleep && plan.target.confused) {
+        if (st.rng() < 0.5) plan.target.asleep = false;
+        else plan.target.confused = false;
+      } else if (plan.target.asleep) plan.target.asleep = false;
+      else plan.target.confused = false;
+      logLine(st, `${actor.name}のキュア: ${plan.target.name}が回復`);
+      return;
+    }
+    case 'パーティヒール': {
+      actor.spellUses['パーティヒール'] -= 1;
+      for (const c of friends) c.hp = Math.min(c.maxHp, c.hp + healAmount(1));
+      logLine(st, `${actor.name}のパーティヒール`);
+      return;
+    }
+    case 'フルヒール': {
+      actor.spellUses['フルヒール'] -= 1;
+      plan.target.hp = plan.target.maxHp;
+      logLine(st, `${actor.name}のフルヒール: ${plan.target.name}全回復`);
+      return;
+    }
+    case 'ヒールプラス':
+    case 'ヒール': {
+      actor.spellUses[plan.spell] -= 1;
+      plan.target.hp = Math.min(
+        plan.target.maxHp,
+        plan.target.hp + healAmount(plan.spell === 'ヒールプラス' ? 2.5 : 1)
+      );
+      logLine(st, `${actor.name}の${plan.spell}: ${plan.target.name}を回復`);
+      return;
+    }
+    case 'シールドバリア': {
+      for (const c of sideList(st, actor.side)) c.shieldBarrier = true;
+      logLine(st, `${actor.name}のシールドバリア`);
+      return;
+    }
+    case 'マジックバリア': {
+      for (const c of sideList(st, actor.side)) c.magicBarrier = true;
+      logLine(st, `${actor.name}のマジックバリア`);
+      return;
+    }
+  }
 }
 
 /** 防御行動: 被ダメージ1/2＋ブレス/魔法回数回復・防御結界・劣化修復（Wiki防御行動） */
@@ -908,21 +1082,39 @@ function repairDegradation(st: BattleState, actor: Combatant) {
   actor.degradationPct = Math.max(0, actor.degradationPct - amount);
 }
 
-type ActionKind = 'breath' | 'priest' | 'mage' | 'physical' | 'defend';
+type ActionChoice =
+  | { kind: 'breath' | 'physical' | 'defend' }
+  | { kind: 'priest'; plan: PriestPlan }
+  | { kind: 'mage'; spell: string };
 
-function chooseAction(st: BattleState, actor: Combatant): { kind: ActionKind; spell?: string } {
-  // 行動優先順位: ブレス > 僧侶魔法 > 魔法使い魔法 > 物理 > 防御（近似の行動率）
-  if (actor.breathKinds > 0 && actor.breathUses > 0 && st.rng() < 0.5) return { kind: 'breath' };
-  if (actor.priestSpells.length > 0 && st.rng() < 0.8) {
-    // 条件を満たすかは実行時に判定し、満たさなければ次へ落とすため仮選択
-    return { kind: 'priest' };
+/**
+ * 行動選択: キャラ別行動率で優先順位順に判定する（Wiki行動の優先順位）。
+ * ブレス（30〜70%）> 僧侶魔法 > 魔法使い魔法 > 物理 > 防御。
+ * 例: 全50%ならブレス1/2・僧侶1/4・魔法1/8・物理1/16・防御1/16。
+ * ブレス/魔法は使用回数が残っていない場合、僧侶魔法は使用条件を
+ * 満たさない場合はその段を飛ばして次の優先順位へ落とす。
+ * 魔法使い魔法の選択は使用可能な呪文を魔法Lv順に並べ、
+ * 重み1:3:5:…（後から覚えるものほど使いやすい）で選ぶ。
+ * アタックアップはPT内で使用済みなら候補から外す。
+ */
+function chooseAction(st: BattleState, actor: Combatant): ActionChoice {
+  const rates = actor.rates;
+  if (actor.breathKinds > 0 && actor.breathUses > 0 && st.rng() * 100 < rates.breathPct) {
+    return { kind: 'breath' };
   }
-  const usableMage = actor.mageSpells.filter(
-    (n) => n !== 'アタックアップ' && (actor.spellUses[n] ?? 0) > 0
+  if (!actor.confused && actor.priestSpells.length > 0) {
+    const plan = planPriest(st, actor);
+    if (plan && st.rng() * 100 < rates.priestPct) return { kind: 'priest', plan };
+  }
+  const partyAttackUp = sideList(st, actor.side).some((c) => c.attackUp);
+  const usableMage = MAGE_SPELL_ORDER.filter(
+    (n) =>
+      actor.mageSpells.includes(n) &&
+      (actor.spellUses[n] ?? 0) > 0 &&
+      !(n === 'アタックアップ' && (partyAttackUp || actor.confused))
   );
-  if (usableMage.length > 0 && st.rng() < 0.7) {
-    // 後から覚える呪文ほど使いやすい近似: 重みを後方ほど大きく
-    const weights = usableMage.map((_, i) => i + 1);
+  if (usableMage.length > 0 && st.rng() * 100 < rates.magePct) {
+    const weights = usableMage.map((_, i) => 2 * i + 1);
     let r = st.rng() * weights.reduce((x, y) => x + y, 0);
     for (let i = 0; i < usableMage.length; i++) {
       r -= weights[i];
@@ -930,12 +1122,8 @@ function chooseAction(st: BattleState, actor: Combatant): { kind: ActionKind; sp
     }
     return { kind: 'mage', spell: usableMage[usableMage.length - 1] };
   }
-  if (actor.mageSpells.includes('アタックアップ') && !actor.attackUp && st.rng() < 0.3) {
-    actor.attackUp = true;
-    logLine(st, `${actor.name}のアタックアップ`);
-    return { kind: 'physical' };
-  }
-  return { kind: 'physical' };
+  if (st.rng() * 100 < rates.attackPct) return { kind: 'physical' };
+  return { kind: 'defend' };
 }
 
 function runBattle(
@@ -964,6 +1152,15 @@ function runBattle(
     log: collectLog ? [] : null,
     turn: 0,
   };
+
+  // [戦術]知の扉: 味方全員の全呪文の初期使用回数を上限無視で+1
+  for (const party of [allies, enemies]) {
+    if (party.some((c) => hasSkill(c, '知の扉'))) {
+      for (const c of party) {
+        for (const name of Object.keys(c.spellUses)) c.spellUses[name] += 1;
+      }
+    }
+  }
 
   for (let turn = 1; turn <= maxTurns; turn++) {
     st.turn = turn;
@@ -1043,9 +1240,17 @@ function runBattle(
         defendAction(st, actor);
       } else if (choice.kind === 'breath') {
         breathAttack(st, actor, foes);
-      } else if (choice.kind === 'priest' && !actor.confused) {
-        if (!priestAction(st, actor)) physicalAttack(st, actor, foes);
-      } else if (choice.kind === 'mage' && choice.spell) {
+      } else if (choice.kind === 'priest') {
+        priestAction(st, actor, choice.plan);
+      } else if (choice.kind === 'mage' && choice.spell === 'アタックアップ') {
+        actor.spellUses['アタックアップ'] = Math.max(
+          0,
+          (actor.spellUses['アタックアップ'] ?? 1) - 1
+        );
+        // PT全体の物理ダメージ1.6倍・戦闘中永続（使用者が倒れても継続）
+        for (const c of sideList(st, actor.side)) c.attackUp = true;
+        logLine(st, `${actor.name}のアタックアップ`);
+      } else if (choice.kind === 'mage') {
         const targets = actor.confused ? sideList(st, actor.side) : foes;
         magicAttack(st, actor, targets, choice.spell);
       } else {

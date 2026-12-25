@@ -425,6 +425,18 @@ export interface PuzzleAnalysis {
   slotBreakdown: SlotBreakdown;
 }
 
+/**
+ * キャラごとの行動率（%）。戦闘シミュレーター用。
+ * 実ゲーム同様、ブレス>僧侶魔法>魔法使い魔法>物理>防御の優先順位で判定する。
+ * ブレス使用率は30〜70%の範囲制限がある。未設定項目は既定値（ブレス50/僧侶100/魔法50/攻撃100）として扱う。
+ */
+export interface ActionRates {
+  breathPct?: number;
+  priestPct?: number;
+  magePct?: number;
+  attackPct?: number;
+}
+
 export interface SavedBuild {
   id: string;
   name: string;
@@ -443,6 +455,8 @@ export interface SavedBuild {
   level: number;
   slotOffset: number;
   baseStats?: VerifiedStats;
+  /** 行動率（旧データには無い。未設定は既定値） */
+  actionRates?: ActionRates;
   equipped: EquippedEntry[];
   updatedAt: number;
 }

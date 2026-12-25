@@ -541,6 +541,7 @@ export function BuilderView({
         level: build.level,
         slotOffset: build.slotOffset,
         baseStats: Object.keys(build.baseStats).length > 0 ? { ...build.baseStats } : undefined,
+        actionRates: build.actionRates ? { ...build.actionRates } : undefined,
         equipped: equippedEntriesFromTransfer(build, makeUid),
         updatedAt: Date.now(),
       };

@@ -1,22 +1,26 @@
 import { useMemo, useState } from 'react';
 import { Swords } from 'lucide-react';
 import {
+  normalizeActionRates,
   runBattleMonteCarlo,
   type BattleAllyInput,
   type BattleSimResult,
 } from '../utils/battleSim';
+import type { ActionRates } from '../types';
 
 interface BattleSimPanelProps {
   /** 選択中PTのメンバー（解析済み）。空なら実行不可 */
   allies: BattleAllyInput[];
   partyName: string;
+  /** 行動率の変更を保存ビルドへ反映する（buildId があるメンバーだけ編集可） */
+  onActionRatesChange?: (buildId: string, rates: ActionRates) => void;
 }
 
 /**
  * 伝説バベル1階層モンテカルロ戦闘シミュレーター。
  * 計算はアプリ内で完結し、保存データは変更しない。
  */
-export function BattleSimPanel({ allies, partyName }: BattleSimPanelProps) {
+export function BattleSimPanel({ allies, partyName, onActionRatesChange }: BattleSimPanelProps) {
   const [floor, setFloor] = useState(49);
   const [trials, setTrials] = useState(1000);
   const [seed, setSeed] = useState(1);
@@ -61,7 +65,7 @@ export function BattleSimPanel({ allies, partyName }: BattleSimPanelProps) {
       </h2>
       <p className="mt-1 text-xs leading-relaxed text-slate-400">
         選択中PT「{partyName}」で伝説のバベルの塔の指定階層をモンテカルロ試行します。
-        Wiki「戦闘データ」準拠（精密化第1段反映）で、画像式で未取得の部分は近似です（下部の注記参照）。
+        Wiki「戦闘データ」準拠（精密化第2段反映）で、画像式で未取得の部分は近似です（下部の注記参照）。
         保存データは変更しません。
       </p>
 
@@ -113,6 +117,70 @@ export function BattleSimPanel({ allies, partyName }: BattleSimPanelProps) {
           <span className="text-xs text-amber-200">PTにメンバーを入れてください</span>
         )}
       </div>
+
+      {allies.length > 0 && (
+        <div className="mt-4">
+          <h3 className="text-xs font-semibold text-slate-300">行動率（%）</h3>
+          <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+            ブレス&gt;僧侶魔法&gt;魔法使い魔法&gt;物理&gt;防御の優先順位で判定します。
+            未設定はブレス50%・僧侶100%・魔法50%・攻撃100%、ブレスは30〜70%の範囲制限があります。変更は保存ビルドへ保存されます。
+          </p>
+          <div className="mt-2 overflow-x-auto">
+            <table className="w-full min-w-[520px] text-left text-xs text-slate-300">
+              <thead>
+                <tr className="text-slate-500">
+                  <th className="py-1 pr-2 font-medium">キャラ</th>
+                  <th className="py-1 pr-2 font-medium">ブレス</th>
+                  <th className="py-1 pr-2 font-medium">僧侶魔法</th>
+                  <th className="py-1 pr-2 font-medium">魔法使い魔法</th>
+                  <th className="py-1 font-medium">攻撃</th>
+                </tr>
+              </thead>
+              <tbody>
+                {allies.map((ally, i) => {
+                  const rates = normalizeActionRates(ally.actionRates);
+                  const fields: { key: keyof ActionRates; value: number; min: number; max: number }[] = [
+                    { key: 'breathPct', value: rates.breathPct, min: 30, max: 70 },
+                    { key: 'priestPct', value: rates.priestPct, min: 0, max: 100 },
+                    { key: 'magePct', value: rates.magePct, min: 0, max: 100 },
+                    { key: 'attackPct', value: rates.attackPct, min: 0, max: 100 },
+                  ];
+                  return (
+                    <tr key={`${ally.name}-${i}`} className="border-t border-white/5">
+                      <td className="max-w-[160px] truncate py-1.5 pr-2">{ally.name}</td>
+                      {fields.map((f) => (
+                        <td key={f.key} className="py-1.5 pr-2">
+                          <input
+                            type="number"
+                            min={f.min}
+                            max={f.max}
+                            step={1}
+                            value={f.value}
+                            disabled={!ally.buildId || !onActionRatesChange}
+                            onChange={(e) => {
+                              if (!ally.buildId || !onActionRatesChange) return;
+                              const raw = Number(e.target.value);
+                              const value = Number.isFinite(raw)
+                                ? Math.min(f.max, Math.max(f.min, raw))
+                                : f.value;
+                              onActionRatesChange(ally.buildId, {
+                                ...ally.actionRates,
+                                [f.key]: value,
+                              });
+                              setResult(null);
+                            }}
+                            className="w-16 rounded-md border border-white/10 bg-[#0F1620] px-2 py-1 text-xs text-[#F1F5F9] disabled:opacity-40"
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {result && resultSummary && (
         <div className="mt-5 space-y-4">

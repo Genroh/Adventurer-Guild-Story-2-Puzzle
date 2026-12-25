@@ -677,6 +677,7 @@ export function PartyView({
         slotOffset: member.slotOffset,
         baseStats:
           Object.keys(member.baseStats).length > 0 ? { ...member.baseStats } : undefined,
+        actionRates: member.actionRates ? { ...member.actionRates } : undefined,
         equipped: equippedEntriesFromTransfer(member, () => makeUid('entry')),
         updatedAt: now,
       };
@@ -1251,6 +1252,13 @@ export function PartyView({
 
           <BattleSimPanel
             partyName={selectedParty.name}
+            onActionRatesChange={(buildId, rates) =>
+              onSaveBuilds(
+                savedBuilds.map((b) =>
+                  b.id === buildId ? { ...b, actionRates: rates, updatedAt: Date.now() } : b
+                )
+              )
+            }
             allies={filledMembers.flatMap((member): BattleAllyInput[] => {
               if (!member.build || !member.analysis) return [];
               const classNames = [member.build.mainClassId, member.build.subClassId]
@@ -1261,6 +1269,10 @@ export function PartyView({
                   name: member.build.name,
                   level: member.build.level,
                   classNames,
+                  mainClassId: normalizeClassId(member.build.mainClassId),
+                  subClassId: normalizeClassId(member.build.subClassId),
+                  actionRates: member.build.actionRates,
+                  buildId: member.build.id,
                   analysis: member.analysis,
                 },
               ];

@@ -34,6 +34,7 @@ import {
 import { NPCS, resolveNpc } from '../data/npcs';
 import { getEquipmentSignature } from './calculator';
 import type {
+  ActionRates,
   CharacterSex,
   EquipmentItem,
   EquippedEntry,
@@ -65,6 +66,8 @@ export interface TransferBuildData {
   level: number;
   slotOffset: number;
   baseStats: VerifiedStats;
+  /** 行動率（任意項目。旧形式コードには無い＝未設定として取り込む） */
+  actionRates?: ActionRates;
   equipped: TransferEquippedEntry[];
 }
 
@@ -164,6 +167,7 @@ export function transferBuildFromSaved(build: SavedBuild): TransferBuildData {
     level: build.level,
     slotOffset: build.slotOffset,
     baseStats: { ...(build.baseStats ?? {}) },
+    ...(build.actionRates ? { actionRates: { ...build.actionRates } } : {}),
     equipped: build.equipped.map((e) => ({
       itemId: e.itemId,
       normalTitleId: e.normalTitleId,
@@ -547,6 +551,28 @@ function validateBuild(
     }
   }
 
+  let actionRates: ActionRates | undefined;
+  if (raw.actionRates !== undefined) {
+    if (!isRecord(raw.actionRates)) {
+      errors.push(`${where}: actionRates がオブジェクトではありません`);
+      return { build: null };
+    }
+    const rateKeys = ['breathPct', 'priestPct', 'magePct', 'attackPct'] as const;
+    const parsed: ActionRates = {};
+    for (const [key, value] of Object.entries(raw.actionRates)) {
+      if (!(rateKeys as readonly string[]).includes(key)) {
+        errors.push(`${where}: actionRates に未知のキー「${key}」`);
+        return { build: null };
+      }
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) {
+        errors.push(`${where}: actionRates「${key}」が0〜100の数値ではありません`);
+        return { build: null };
+      }
+      parsed[key as (typeof rateKeys)[number]] = value;
+    }
+    if (Object.keys(parsed).length > 0) actionRates = parsed;
+  }
+
   if (!Array.isArray(raw.equipped)) {
     errors.push(`${where}: 装備一覧が配列ではありません`);
     return { build: null };
@@ -625,6 +651,7 @@ function validateBuild(
       level,
       slotOffset: raw.slotOffset,
       baseStats: baseStats as VerifiedStats,
+      ...(actionRates ? { actionRates } : {}),
       equipped,
     },
   };
