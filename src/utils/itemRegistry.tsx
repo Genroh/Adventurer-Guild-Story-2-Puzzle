@@ -29,6 +29,8 @@ interface ItemRegistryContextValue {
   resetItem: (id: string) => void;
   resetAllOverrides: () => void;
   deleteCustomItem: (id: string) => void;
+  /** テキスト取り込みで追加するカスタム装備（既存IDは上書きしない） */
+  addImportedCustomItems: (items: EquipmentItem[]) => void;
   exportRegistryJson: () => string;
   importRegistryJson: (raw: string) => { ok: boolean; message: string };
 }
@@ -171,6 +173,19 @@ export function ItemRegistryProvider({
     }));
   }, []);
 
+  const addImportedCustomItems = useCallback((items: EquipmentItem[]) => {
+    if (items.length === 0) return;
+    setRegistry((prev) => {
+      const existingIds = new Set([
+        ...BASE_ITEM_IDS,
+        ...prev.customItems.map((i) => i.id),
+      ]);
+      const additions = items.filter((i) => !existingIds.has(i.id));
+      if (additions.length === 0) return prev;
+      return { ...prev, customItems: [...prev.customItems, ...additions] };
+    });
+  }, []);
+
   const exportRegistryJson = useCallback(() => {
     return JSON.stringify(
       {
@@ -243,6 +258,7 @@ export function ItemRegistryProvider({
       resetItem,
       resetAllOverrides,
       deleteCustomItem,
+      addImportedCustomItems,
       exportRegistryJson,
       importRegistryJson,
     }),
@@ -258,6 +274,7 @@ export function ItemRegistryProvider({
       resetItem,
       resetAllOverrides,
       deleteCustomItem,
+      addImportedCustomItems,
       exportRegistryJson,
       importRegistryJson,
     ]

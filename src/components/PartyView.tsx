@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ClipboardPaste,
   Copy,
   Pencil,
   Plus,
@@ -24,6 +25,13 @@ import { resolveNpc } from '../data/npcs';
 import type { PuzzleAnalysis, SavedBuild, SavedParty, VerifiedStats } from '../types';
 import { analyzeLoadout, getEntryDisplayName } from '../utils/calculator';
 import { useItemRegistry } from '../utils/itemRegistry';
+import {
+  encodePartyText,
+  equippedEntriesFromTransfer,
+  transferBuildFromSaved,
+  type TransferBuildData,
+} from '../utils/transfer';
+import { TransferImportModal } from './TransferImportModal';
 import { PARTY_SIZE, type ActiveDraft } from '../utils/storage';
 import { playErrorSound, playSuperRareSound, playTitleSound, playUnequipSound } from '../utils/sound';
 
@@ -293,11 +301,12 @@ export function PartyView({
   onSaveBuilds,
   onEditMember,
 }: PartyViewProps) {
-  const { itemMap } = useItemRegistry();
+  const { itemMap, overrideIds, customIds, addImportedCustomItems } = useItemRegistry();
   const [selectedPartyId, setSelectedPartyId] = useState<string | null>(parties[0]?.id ?? null);
   const [notice, setNotice] = useState<string | null>(null);
   const [currentBuildName, setCurrentBuildName] = useState('');
   const [confirmDeletePartyId, setConfirmDeletePartyId] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   useEffect(() => {
     if (!notice) return;
@@ -611,6 +620,77 @@ export function PartyView({
     addCurrentDraftToSlot(slotIndex);
   }
 
+  async function handleCopyPartyText() {
+    if (!selectedParty) return;
+    const memberData = members.map((member) =>
+      member.build ? transferBuildFromSaved(member.build) : null
+    );
+    const missingSlots = members.map((member) => member.missing);
+    try {
+      await navigator.clipboard.writeText(
+        encodePartyText(selectedParty.name, memberData, missingSlots, {
+          itemMap,
+          overrideIds,
+          customIds,
+        })
+      );
+      playTitleSound();
+      setNotice(
+        missingMembers.length > 0
+          ? `PT「${selectedParty.name}」のテキストをコピーしました（欠落${missingMembers.length}枠は空枠として出力されます）`
+          : `PT「${selectedParty.name}」のテキストをコピーしました（末尾の取り込み用コードで復元できます）`
+      );
+    } catch {
+      playErrorSound();
+      setNotice('コピーに失敗しました');
+    }
+  }
+
+  function handleImportParty(
+    imported: { name: string; members: (TransferBuildData | null)[] },
+    itemsToAdd: Parameters<typeof addImportedCustomItems>[0]
+  ) {
+    addImportedCustomItems(itemsToAdd);
+    const now = Date.now();
+    const newBuilds: SavedBuild[] = [];
+    const memberBuildIds = imported.members.map((member) => {
+      if (!member) return null;
+      const record: SavedBuild = {
+        id: makeUid('build'),
+        name: member.name,
+        npcId: member.npcId,
+        npcFormId: member.npcFormId,
+        raceId: member.raceId,
+        sex: member.sex,
+        personality2Id: member.personality2Id,
+        mainClassId: member.mainClassId,
+        subClassId: member.subClassId,
+        personalityId: member.personalityId,
+        level: member.level,
+        slotOffset: member.slotOffset,
+        baseStats:
+          Object.keys(member.baseStats).length > 0 ? { ...member.baseStats } : undefined,
+        equipped: equippedEntriesFromTransfer(member, () => makeUid('entry')),
+        updatedAt: now,
+      };
+      newBuilds.push(record);
+      return record.id;
+    });
+    const party: SavedParty = {
+      id: makeUid('party'),
+      name: imported.name,
+      memberBuildIds,
+      updatedAt: now,
+    };
+    onSaveBuilds([...newBuilds, ...savedBuilds]);
+    onSaveParties([...parties, party]);
+    setSelectedPartyId(party.id);
+    playSuperRareSound();
+    setNotice(
+      `PT「${party.name}」を取り込みました（新規ビルド${newBuilds.length}件を追加。既存のPT・ビルドは変更していません）`
+    );
+  }
+
   const currentDraftNpc = resolveNpc(currentDraft.npcId, currentDraft.npcFormId);
   const currentDraftSummary = `${currentDraftNpc ? `固有NPC ${currentDraftNpc.npc.name} · ` : ''}${RACE_MAP[currentDraft.raceId]?.name ?? currentDraft.raceId} / ${
     CLASS_MAP[effectiveMainClassId(currentDraft.mainClassId, currentDraft.subClassId)]?.name ??
@@ -646,6 +726,23 @@ export function PartyView({
             >
               <Save className="h-4 w-4" aria-hidden="true" />
               現在の編成を保存して追加
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyPartyText}
+              disabled={!selectedParty}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/15 bg-[#1B2430] px-3.5 py-2 text-xs font-medium text-[#E2E8F0] hover:border-[#D99B26]/55 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Copy className="h-4 w-4" aria-hidden="true" />
+              テキスト出力
+            </button>
+            <button
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/15 bg-[#1B2430] px-3.5 py-2 text-xs font-medium text-[#E2E8F0] hover:border-[#D99B26]/55"
+            >
+              <ClipboardPaste className="h-4 w-4" aria-hidden="true" />
+              テキスト取り込み
             </button>
           </div>
         </div>
@@ -1320,6 +1417,16 @@ export function PartyView({
           </section>
         </>
       )}
+
+      <TransferImportModal
+        isOpen={importOpen}
+        mode="party"
+        existingBuildNames={savedBuilds.map((b) => b.name)}
+        existingPartyNames={parties.map((party) => party.name)}
+        onClose={() => setImportOpen(false)}
+        onImportCharacter={() => undefined}
+        onImportParty={handleImportParty}
+      />
     </main>
   );
 }

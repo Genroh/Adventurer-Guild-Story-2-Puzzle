@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  ClipboardPaste,
   Copy,
   Pencil,
   Plus,
@@ -49,9 +50,15 @@ import {
   getEntryDisplayName,
 } from '../utils/calculator';
 import { useItemRegistry } from '../utils/itemRegistry';
+import {
+  encodeCharacterText,
+  equippedEntriesFromTransfer,
+  type TransferBuildData,
+} from '../utils/transfer';
 import { GemPickerModal } from './GemPickerModal';
 import { ItemEditorModal } from './ItemEditorModal';
 import { StatsSummaryCard } from './StatsSummaryCard';
+import { TransferImportModal, type CharacterImportTarget } from './TransferImportModal';
 import {
   playEquipSound,
   playErrorSound,
@@ -177,6 +184,7 @@ export function BuilderView({
     customIds,
     saveOverride,
     addCustomItem,
+    addImportedCustomItems,
     resetItem,
     deleteCustomItem,
   } = useItemRegistry();
@@ -186,6 +194,7 @@ export function BuilderView({
   const [buildName, setBuildName] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [gemPickerEntryId, setGemPickerEntryId] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const [editorState, setEditorState] = useState<{
     isOpen: boolean;
     mode: 'create' | 'edit';
@@ -457,14 +466,101 @@ export function BuilderView({
       '--- 装備 ---',
       ...equipped.map((e, i) => `${i + 1}. ${getEntryDisplayName(e, itemMap)}`),
     ];
+    const transferBuild: TransferBuildData = {
+      name:
+        buildName.trim() ||
+        editingBuild?.name ||
+        (npcResolved
+          ? `${npcResolved.npc.name} ${CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name ?? ''} Lv${level}`
+          : `${currentRace.name} ${CLASS_MAP[effectiveMainClassId(mainClassId, subClassId)]?.name ?? ''} Lv${level}`),
+      npcId,
+      npcFormId,
+      raceId,
+      sex,
+      mainClassId: normalizeClassId(mainClassId),
+      subClassId: normalizeClassId(subClassId),
+      personalityId,
+      personality2Id,
+      level,
+      slotOffset,
+      baseStats: { ...baseStats },
+      equipped: equipped.map((e) => ({
+        itemId: e.itemId,
+        normalTitleId: e.normalTitleId,
+        superRareId: e.superRareId,
+        gemModId: e.gemModId,
+      })),
+    };
+    const missingCount = equipped.filter(
+      (e) => !itemMap[e.itemId] || (e.gemModId && !itemMap[e.gemModId])
+    ).length;
     try {
-      await navigator.clipboard.writeText(lines.join('\n'));
+      await navigator.clipboard.writeText(
+        encodeCharacterText(
+          [`編成名: ${transferBuild.name}`, ...lines],
+          transferBuild,
+          { itemMap, overrideIds, customIds }
+        )
+      );
       playTitleSound();
-      setNotice('編成テキストをコピーしました');
+      setNotice(
+        missingCount > 0
+          ? `編成テキストをコピーしました（欠落装備${missingCount}件は定義が無いため、取り込み先ではエラーになります）`
+          : '編成テキストをコピーしました（末尾の取り込み用コードで復元できます）'
+      );
     } catch {
       playErrorSound();
       setNotice('コピーに失敗しました');
     }
+  }
+
+  function handleImportCharacter(
+    build: TransferBuildData,
+    itemsToAdd: Parameters<typeof addImportedCustomItems>[0],
+    target: CharacterImportTarget
+  ) {
+    addImportedCustomItems(itemsToAdd);
+    if (target === 'newBuild') {
+      const record: SavedBuild = {
+        id: makeUid(),
+        name: build.name,
+        npcId: build.npcId,
+        npcFormId: build.npcFormId,
+        raceId: build.raceId,
+        sex: build.sex,
+        personality2Id: build.personality2Id,
+        mainClassId: build.mainClassId,
+        subClassId: build.subClassId,
+        personalityId: build.personalityId,
+        level: build.level,
+        slotOffset: build.slotOffset,
+        baseStats: Object.keys(build.baseStats).length > 0 ? { ...build.baseStats } : undefined,
+        equipped: equippedEntriesFromTransfer(build, makeUid),
+        updatedAt: Date.now(),
+      };
+      onSaveBuilds([record, ...savedBuilds]);
+      playSuperRareSound();
+      setNotice(`「${build.name}」を新規保存ビルドとして取り込みました`);
+      return;
+    }
+    onUpdateDraft({
+      npcId: build.npcId,
+      npcFormId: build.npcFormId,
+      raceId: build.raceId,
+      sex: build.sex,
+      personality2Id: build.personality2Id,
+      mainClassId: build.mainClassId,
+      subClassId: build.subClassId,
+      personalityId: build.personalityId,
+      level: build.level,
+      slotOffset: build.slotOffset,
+      baseStats: { ...build.baseStats },
+      equipped: equippedEntriesFromTransfer(build, makeUid),
+      editingBuildId: null,
+    });
+    setBuildName(build.name);
+    playSuperRareSound();
+    setNotice(`「${build.name}」を編集中ドラフトへ取り込みました`);
   }
 
   return (
@@ -507,6 +603,14 @@ export function BuilderView({
             >
               <Copy className="h-3.5 w-3.5" />
               <span>テキスト出力</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setImportOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-white/15 bg-[#1B2430] px-3 py-1.5 text-xs font-medium text-[#E2E8F0] hover:border-[#D99B26]/55"
+            >
+              <ClipboardPaste className="h-3.5 w-3.5" />
+              <span>テキスト取り込み</span>
             </button>
             <button
               type="button"
@@ -1651,6 +1755,16 @@ export function BuilderView({
           setNotice('追加装備を削除し、スロットからも外しました');
         }}
         onClose={() => setEditorState((prev) => ({ ...prev, isOpen: false }))}
+      />
+
+      <TransferImportModal
+        isOpen={importOpen}
+        mode="builder"
+        existingBuildNames={savedBuilds.map((b) => b.name)}
+        existingPartyNames={[]}
+        onClose={() => setImportOpen(false)}
+        onImportCharacter={handleImportCharacter}
+        onImportParty={() => undefined}
       />
     </main>
   );
