@@ -33,6 +33,80 @@ export interface DungeonEnemySlot {
   /** 称号による倍率・変化のメモ（推測値を確定値として入れない） */
   titleMultiplierNote?: string;
   traits: string;
+  /** Wiki固定敵表の記号（star=他迷宮ボス系のみ / diamond=回数制限ボス系のみ） */
+  marker?: 'star' | 'diamond' | null;
+  /** 表記上の称号接頭辞（例: 45Fエルダーの「宿った」「伝説の」） */
+  titlePrefix?: string;
+  /** 対象称号時のLv（未確認なら未設定） */
+  lv?: number | null;
+  /** 攻撃回数 */
+  hits?: number | null;
+  /** 必殺率（%） */
+  critPct?: number | null;
+  /** 魔法回復量 */
+  heal?: number | null;
+  /** 攻撃威力倍率 */
+  atkPower?: number | null;
+  /** 魔法威力倍率 */
+  magPower?: number | null;
+  /** 使用魔法・ブレスの原文メモ */
+  spells?: string;
+  breath?: string;
+  /** 敵マスター名（公式カタログ参照キー） */
+  masterName?: string;
+}
+
+/** 称号ごとの進行時間（秒）。estimated はWiki推定値のキー一覧 */
+export interface DungeonTitleTime {
+  title: string;
+  recommendedLv: number | null;
+  clearLv: number | null;
+  progressSeconds: Record<string, number>;
+  estimated?: string[];
+  note?: string;
+}
+
+/** 敵マスター（Wiki個別ページ照合。normal=無称号基礎値、legendary=伝説列の値） */
+export interface EnemyMasterStats {
+  lv: number | null;
+  hp: number | null;
+  atk: number | null;
+  hit: number | null;
+  hits: number | null;
+  critPct: number | null;
+  mag: number | null;
+  heal: number | null;
+  def: number | null;
+  eva: number | null;
+  mdef: number | null;
+  atkPower?: number | null;
+  critPower?: number | null;
+  magPower?: number | null;
+  physResistPct?: number | null;
+  magicResistPct?: number | null;
+}
+
+export interface EnemyMasterRecord {
+  name: string;
+  race: string;
+  className: string;
+  baseStats: {
+    str: number | null;
+    wis: number | null;
+    spr: number | null;
+    vit: number | null;
+    agi: number | null;
+    luk: number | null;
+  };
+  specialSkills: string;
+  normal: EnemyMasterStats;
+  legendary: EnemyMasterStats;
+  spells: string;
+  breath: string;
+  breathPower: number | null;
+  resistances: string;
+  agilityNote: string;
+  sourceUrl: string;
 }
 
 export interface DungeonFloorEntry {
@@ -64,6 +138,14 @@ export interface DungeonRecord {
   floors: DungeonFloorEntry[];
   note: string;
   updatedAt: number;
+  /** 公式カタログ由来の場合の出典URL */
+  sourceUrl?: string;
+  /** 照合日（YYYY-MM-DD） */
+  verifiedAt?: string;
+  /** 称号ごとの進行時間表 */
+  titleTimes?: DungeonTitleTime[];
+  /** 未確認項目の明示リスト */
+  unverifiedNotes?: string[];
 }
 
 export interface DungeonStore {

@@ -8,6 +8,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { BABEL_CATALOG_ID, createBabelCatalogRecord } from '../data/babelCatalog';
 import { createDungeonSampleStore } from '../data/dungeonMock';
 import type {
   DungeonEnemySlot,
@@ -248,8 +249,8 @@ export function DungeonView() {
               </span>
             </div>
             <p className="mt-1 text-xs leading-relaxed text-[#94A3B8]">
-              伝説のバベルの塔49階層および対象神魔ダンジョンの階層・敵編成・称号・探索時間・帰還条件を構造化する試作画面です。
-              敵の数値は未入力（未照合）の枠として用意しており、Wiki／実機照合後に差し替える前提です。
+              伝説のバベルの塔49階層および対象神魔ダンジョンの階層・敵編成・称号・探索時間・帰還条件を構造化する画面です。
+              「公式カタログ: 伝説バベル読込」でWiki照合済みの全49階層（敵数値は伝説列、未確認は明示）を既存データを保持したまま追加できます。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -260,6 +261,32 @@ export function DungeonView() {
             >
               <Download className="h-3.5 w-3.5" />
               <span>JSON入出力</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const exists = store.dungeons.some((d) => d.id === BABEL_CATALOG_ID);
+                if (
+                  exists &&
+                  !window.confirm(
+                    '公式カタログ「伝説のバベルの塔」を再読み込みしますか？このダンジョンへの編集は上書きされます（他のダンジョンは保持されます）。'
+                  )
+                )
+                  return;
+                const rec = createBabelCatalogRecord();
+                setStore((prev) => ({
+                  ...prev,
+                  isSampleLoaded: false,
+                  dungeons: exists
+                    ? prev.dungeons.map((d) => (d.id === BABEL_CATALOG_ID ? rec : d))
+                    : [rec, ...prev.dungeons],
+                }));
+                setSelectedId(BABEL_CATALOG_ID);
+                setNotice('公式カタログ「伝説のバベルの塔」全49階層を読み込みました（Wiki照合・敵数値は伝説列）');
+              }}
+              className="cursor-pointer whitespace-nowrap rounded-md border border-[#D99B26]/55 bg-[#D99B26]/15 px-3 py-1.5 text-xs font-medium text-[#FDE68A] hover:bg-[#D99B26]/25"
+            >
+              公式カタログ: 伝説バベル読込
             </button>
             <button
               type="button"
@@ -632,6 +659,65 @@ export function DungeonView() {
                 </div>
               </div>
 
+              {(selected.sourceUrl || selected.titleTimes || selected.unverifiedNotes) && (
+                <div className="rounded-lg border border-white/10 bg-[#10161E] p-3 text-[11px] leading-relaxed text-[#94A3B8]">
+                  {selected.sourceUrl && (
+                    <p>
+                      出典:{' '}
+                      <a
+                        href={selected.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[#FDE68A] underline decoration-[#D99B26]/50 underline-offset-2"
+                      >
+                        Wiki「バベルの塔」
+                      </a>
+                      {selected.verifiedAt ? `（照合日 ${selected.verifiedAt}、Wikiは二次情報・実機優先）` : ''}
+                    </p>
+                  )}
+                  {selected.titleTimes && (
+                    <div className="mt-2 overflow-x-auto">
+                      <table className="min-w-[520px] border-collapse text-left">
+                        <thead>
+                          <tr className="text-[#64748B]">
+                            <th className="py-1 pr-3 font-medium">称号</th>
+                            <th className="py-1 pr-3 font-medium">推奨Lv / 攻略Lv</th>
+                            <th className="py-1 pr-3 font-medium">進行時間（時短なし・秒）</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selected.titleTimes.map((t) => (
+                            <tr key={t.title} className="border-t border-white/5">
+                              <td className="py-1 pr-3 text-[#E2E8F0]">{t.title}</td>
+                              <td className="font-mono-num py-1 pr-3">
+                                {t.recommendedLv ?? '未確認'} / {t.clearLv ?? '未確認'}
+                              </td>
+                              <td className="font-mono-num py-1 pr-3">
+                                {Object.keys(t.progressSeconds).length === 0
+                                  ? (t.note ?? '未確認')
+                                  : Object.entries(t.progressSeconds)
+                                      .map(
+                                        ([k, v]) =>
+                                          `${k}: ${v.toLocaleString()}${t.estimated?.includes(k) ? '（推定）' : ''}`
+                                      )
+                                      .join(' / ')}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  {selected.unverifiedNotes && selected.unverifiedNotes.length > 0 && (
+                    <ul className="mt-2 list-disc space-y-0.5 pl-4">
+                      {selected.unverifiedNotes.map((n) => (
+                        <li key={n}>{n}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
               <label className="flex flex-col gap-1 text-[11px] text-[#94A3B8]">
                 <span>備考・出典メモ</span>
                 <textarea
@@ -829,6 +915,19 @@ export function DungeonView() {
                                 </button>
                               </div>
 
+                              {(en.marker || en.titlePrefix || en.lv != null || en.hits != null || en.critPct != null || en.spells || en.breath) && (
+                                <p className="mb-2 text-[11px] leading-relaxed text-[#94A3B8]">
+                                  {en.marker === 'star' && <span className="text-[#FDE68A]">★他迷宮ボス系 </span>}
+                                  {en.marker === 'diamond' && <span className="text-[#FDE68A]">◆回数制限ボス系 </span>}
+                                  {en.titlePrefix && <span>表記称号: {en.titlePrefix} </span>}
+                                  {en.lv != null && <span className="font-mono-num">Lv{en.lv} </span>}
+                                  {en.hits != null && <span className="font-mono-num">{en.hits}回攻撃 </span>}
+                                  {en.critPct != null && <span className="font-mono-num">必殺{en.critPct}% </span>}
+                                  {en.atkPower != null && <span className="font-mono-num">攻撃威力{en.atkPower}倍 </span>}
+                                  {en.spells && <span>魔法: {en.spells} </span>}
+                                  {en.breath && <span>ブレス: {en.breath}</span>}
+                                </p>
+                              )}
                               <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-7">
                                 {(
                                   [
