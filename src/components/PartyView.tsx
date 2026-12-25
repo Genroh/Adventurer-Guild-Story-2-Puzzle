@@ -32,6 +32,8 @@ import {
   type TransferBuildData,
 } from '../utils/transfer';
 import { TransferImportModal } from './TransferImportModal';
+import { BattleSimPanel } from './BattleSimPanel';
+import type { BattleAllyInput } from '../utils/battleSim';
 import { PARTY_SIZE, type ActiveDraft } from '../utils/storage';
 import { playErrorSound, playSuperRareSound, playTitleSound, playUnequipSound } from '../utils/sound';
 
@@ -1246,6 +1248,24 @@ export function PartyView({
               </>
             )}
           </section>
+
+          <BattleSimPanel
+            partyName={selectedParty.name}
+            allies={filledMembers.flatMap((member): BattleAllyInput[] => {
+              if (!member.build || !member.analysis) return [];
+              const classNames = [member.build.mainClassId, member.build.subClassId]
+                .map((id) => CLASS_MAP[normalizeClassId(id)]?.name)
+                .filter((name): name is string => Boolean(name) && name !== 'なし');
+              return [
+                {
+                  name: member.build.name,
+                  level: member.build.level,
+                  classNames,
+                  analysis: member.analysis,
+                },
+              ];
+            })}
+          />
 
           <div className="mb-5 grid items-start gap-5 xl:grid-cols-2">
             <section className="rounded-xl border border-white/10 bg-[#151C25] p-5">

@@ -1,0 +1,962 @@
+/**
+ * 伝説バベル1階層 戦闘シミュレーター（モンテカルロ）第1版。
+ *
+ * 出典: Wiki「戦闘データ」https://wikiwiki.jp/guildmono2/%E6%88%A6%E9%97%98%E3%83%87%E3%83%BC%E3%82%BF
+ * （2026-12-26照合）。Wikiは二次情報で、実機と食い違う場合は実機優先。
+ *
+ * Wiki本文で確認できた仕様はそのまま実装し、画像式で本文未取得だった
+ * 行動速度・命中率・物理/ブレスダメージ基本式・状態異常付与率は
+ * 「近似」として実装し、UNIMPLEMENTED_NOTES / APPROXIMATION_NOTES で明示する。
+ * 推測値を確定仕様として扱わないこと。
+ */
+import { BABEL_ENEMY_MASTER, createBabelCatalogRecord } from '../data/babelCatalog';
+import type { EnemyMasterRecord } from '../types/dungeon';
+import type { PuzzleAnalysis } from '../types';
+
+export const BATTLE_SIM_APPROXIMATIONS: string[] = [
+  '行動速度の基本式（Wiki画像式・本文未取得）: 敏捷×乱数B×速度補正スキル倍率で近似',
+  '命中率の基本式（Wiki画像式・本文未取得）: 命中/(命中+回避) を最低/最高命中率で制限して近似。攻撃回数減衰とHP残量による回避低下はWiki記載どおり',
+  '物理ダメージ基本式（Wiki画像式・本文未取得）: (攻撃力×乱数A−防御力×乱数A×(必殺時0.5)+追加ダメージ)×攻撃威力×隊列補正×攻撃回数補正×物理耐性 で近似',
+  'ブレスダメージ基本式（Wiki画像式・本文未取得）: 敵は敵マスターのブレス威力、味方は体力・Lv・ブレス威力%から推定し、乱数B・HP割合・強烈なブレス1.8倍・ブレス耐性を適用',
+  '状態異常付与率（Wiki画像式・本文未取得）: 眠り攻撃10%/スリープクラウド50%/精神攻撃10%を基礎とし、耐性%と運で減衰する近似',
+  '味方の使用魔法は職業とLvから推定（魔法使い系/僧侶系）。装備スキルによる呪文習得・回数増加は未反映',
+  'シールドバリア/マジックバリア/アタックアップの効果量はWiki本文未確認のため、物理/魔法被ダメージ0.8倍・攻撃威力1.2倍で近似',
+  '結界Lv◯は「◯ターン目に◯枚」と解釈（Wiki本文では発動ターン・枚数の詳細未確認）',
+  '行動選択率は全員一律の近似（ブレス50%→僧侶魔法→魔法使い魔法70%→物理）。敵AI個別の行動率は未確認',
+];
+
+export const BATTLE_SIM_UNIMPLEMENTED: string[] = [
+  '追撃・反撃・再攻撃（魔法支援/達人/殺意/必殺連撃等）の大半',
+  '格闘戦、パリィ・大盾、かばう、食いしばり、劣化、加速',
+  '先制行動・ターン終了時行動の特殊攻撃（光の斬撃、招雷、熱風等）',
+  '種族特効、ブースト、トランス等の戦闘中補正スキル',
+  '石化・毒・暴走・吸血衝動、即時蘇生・デスマーチ・活性蘇生',
+  '初撃ボーナス・追加ダメージボーナス（Wiki表はあるが掛け順未確定のため未反映）',
+  '味方の呪文倍率スキル、増幅Lv、連続詠唱・剣と魔法',
+  '45Fエルダー軍団の称号別内訳、14F軍隊アリ増援（カタログ注記どおり未確認）',
+];
+
+/** 味方1人分の入力（保存済みビルドを calculator で解析済みのもの） */
+export interface BattleAllyInput {
+  name: string;
+  level: number;
+  /** 現職・前職の職業名（使用魔法の推定に使う） */
+  classNames: string[];
+  analysis: PuzzleAnalysis;
+}
+
+export interface BattleSimOptions {
+  floor: number;
+  trials: number;
+  seed: number;
+  maxTurns?: number;
+  collectLog?: boolean;
+}
+
+export interface BattleSimResult {
+  floor: number;
+  trials: number;
+  seed: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  winRate: number;
+  /** 勝率の標準誤差（%ポイント） */
+  winRateStdErrPct: number;
+  avgTurns: number;
+  /** キャラ別死亡率（%） */
+  deathRatePct: { name: string; pct: number }[];
+  /** 勝利時の味方残HP割合分布（%帯ごとの回数） */
+  remainingHpBuckets: { label: string; count: number }[];
+  avgRemainingHpPct: number;
+  enemyNames: string[];
+  log: string[];
+  approximations: string[];
+  unimplemented: string[];
+}
+
+// ---------- 乱数（シード再現可能） ----------
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** 乱数A: (40+運)%〜100%（運10以下は50%〜100%） */
+function randA(rng: () => number, luk: number): number {
+  const lo = luk <= 10 ? 0.5 : (40 + luk) / 100;
+  return lo + rng() * (1 - lo);
+}
+
+/** 乱数B: (運-10)×2%〜100%（運10以下は0%〜100%） */
+function randB(rng: () => number, luk: number): number {
+  const lo = luk <= 10 ? 0 : ((luk - 10) * 2) / 100;
+  return lo + rng() * (1 - lo);
+}
+
+// ---------- 戦闘員 ----------
+type Side = 'ally' | 'enemy';
+type BarrierKind = 'phys' | 'magic' | 'breath';
+
+interface Combatant {
+  side: Side;
+  name: string;
+  level: number;
+  /** 隊列順（0=最前列） */
+  position: number;
+  maxHp: number;
+  hp: number;
+  atk: number;
+  hit: number;
+  hits: number;
+  critPct: number;
+  def: number;
+  eva: number;
+  mag: number;
+  heal: number;
+  mdef: number;
+  additionalDamage: number;
+  atkPower: number;
+  critPower: number;
+  magPower: number;
+  physResist: number; // 倍率（1=等倍）
+  magicResist: number;
+  breathResist: number;
+  /** 個別魔法耐性（呪文名→倍率） */
+  spellResist: Record<string, number>;
+  sleepResistPct: number; // 耐性%（100=無効寄り。敵マスター表記は被付与率%）
+  confusionResistPct: number;
+  instantDeathResistPct: number;
+  base: { str: number; wis: number; spr: number; vit: number; agi: number; luk: number };
+  skills: string[];
+  mageSpells: string[];
+  priestSpells: string[];
+  spellUses: Record<string, number>;
+  breathKinds: number;
+  breathUses: number;
+  breathPower: number;
+  actionsPerTurn: number;
+  speedMult: number;
+  ranged: boolean;
+  meleeApt: boolean;
+  rangedApt: boolean;
+  sleepAttack: boolean;
+  mentalAttack: boolean;
+  rescue: boolean;
+  defending: boolean;
+  asleep: boolean;
+  confused: boolean;
+  shieldBarrier: boolean;
+  magicBarrier: boolean;
+  attackUp: boolean;
+  /** このターン残り行動回数（救出消費判定用） */
+  actionsLeft: number;
+  actedThisTurn: boolean;
+  deadAtTurnStart: boolean;
+  deathCounted: boolean;
+}
+
+const MAGE_SPELLS: Record<string, { coef: number; base: number | ((lv: number) => number); range: (lv: number) => number; element: string }> = {
+  マジックアロー: { coef: 0.8, base: 50, range: () => 3, element: '魔矢' },
+  ファイヤーボール: { coef: 0.5, base: 50, range: (lv) => Math.floor(6 + lv / 12), element: '火炎' },
+  ブリザード: {
+    coef: 0.15,
+    base: (lv) => (lv <= 50 ? 50 + lv : lv <= 100 ? 100 + (lv - 50) * 2 : 200),
+    range: (lv) => Math.floor(8 + lv / 8),
+    element: '吹雪',
+  },
+  サンダーボルト: { coef: 1.5, base: 100, range: () => 1, element: '稲妻' },
+  ニュークリア: { coef: 0.25, base: 150, range: (lv) => Math.floor(15 + lv / 4), element: '核撃' },
+};
+
+function lvLimit(lv: number): number {
+  if (lv <= 5) return 0.282;
+  if (lv <= 10) return 0.422;
+  if (lv <= 15) return 0.63;
+  if (lv <= 20) return 0.758;
+  if (lv <= 25) return 0.91;
+  return 1;
+}
+
+function hasSkill(c: Combatant, needle: string): boolean {
+  return c.skills.some((s) => s.includes(needle));
+}
+
+function speedMultFromSkills(skills: string[]): number {
+  let m = 1;
+  if (skills.some((s) => s.includes('高速行動'))) m *= 2;
+  if (skills.some((s) => s.includes('先制攻撃'))) m *= 1.5;
+  if (skills.some((s) => s.includes('待機攻撃'))) m *= 2 / 3;
+  if (skills.some((s) => s.includes('鈍足行動'))) m *= 0.5;
+  return m;
+}
+
+/** 敵マスターの特殊スキル原文から、伝説時点で有効なスキルラベルを抽出（恐ろしい以上は除外） */
+function parseEnemySkills(master: EnemyMasterRecord): string[] {
+  const labels: string[] = [];
+  for (const segment of master.specialSkills.split('/')) {
+    if (segment.includes('恐ろしい以上')) continue;
+    for (const m of segment.matchAll(/\[([^\]]+)\]([^\s、/]+)/g)) {
+      labels.push(`[${m[1]}]${m[2]}`);
+    }
+  }
+  return labels;
+}
+
+function parseResistPct(text: string, key: string): number | null {
+  const m = text.match(new RegExp(`${key}：([\\d.]+)%`));
+  return m ? Number(m[1]) : null;
+}
+
+function parseSpellUses(spellsText: string, names: string[]): { known: string[]; uses: Record<string, number> } {
+  const known: string[] = [];
+  const uses: Record<string, number> = {};
+  for (const name of names) {
+    const idx = spellsText.indexOf(name);
+    if (idx < 0) continue;
+    known.push(name);
+    const rest = spellsText.slice(idx + name.length, idx + name.length + 12);
+    const m = rest.match(/(\d+)回/);
+    uses[name] = m ? Number(m[1]) : 1;
+  }
+  return { known, uses };
+}
+
+const ALL_MAGE = [...Object.keys(MAGE_SPELLS), 'スリープクラウド', 'アタックアップ'];
+const ALL_PRIEST = ['ヒール', 'ヒールプラス', 'フルヒール', 'パーティヒール', 'キュア', 'シールドバリア', 'マジックバリア'];
+
+function enemyCombatant(master: EnemyMasterRecord, position: number, suffix: string): Combatant {
+  const lg = master.legendary;
+  const skills = parseEnemySkills(master);
+  const mage = parseSpellUses(master.spells, ALL_MAGE);
+  const priest = parseSpellUses(master.spells, ALL_PRIEST);
+  const breathKinds = master.breath ? Number(master.breath.match(/(\d+)種/)?.[1] ?? 1) : 0;
+  const spellResist: Record<string, number> = {};
+  for (const el of ['魔矢', '火炎', '吹雪', '稲妻', '核撃']) {
+    const v = parseResistPct(master.resistances, el);
+    if (v != null) spellResist[el] = v / 100;
+  }
+  return {
+    side: 'enemy',
+    name: master.name + suffix,
+    level: lg.lv ?? 1,
+    position,
+    maxHp: lg.hp ?? 1,
+    hp: lg.hp ?? 1,
+    atk: lg.atk ?? 0,
+    hit: lg.hit ?? 0,
+    hits: Math.max(1, Math.round(lg.hits ?? 1)),
+    critPct: lg.critPct ?? 0,
+    def: lg.def ?? 0,
+    eva: lg.eva ?? 0,
+    mag: lg.mag ?? 0,
+    heal: lg.heal ?? 0,
+    mdef: lg.mdef ?? 0,
+    additionalDamage: 0,
+    atkPower: lg.atkPower ?? 1,
+    critPower: lg.critPower ?? 1,
+    magPower: lg.magPower ?? 1,
+    physResist: (lg.physResistPct ?? 100) / 100,
+    magicResist: (lg.magicResistPct ?? 100) / 100,
+    breathResist: (parseResistPct(master.resistances, 'ブレス耐性') ?? 100) / 100,
+    spellResist,
+    sleepResistPct: parseResistPct(master.resistances, '眠り耐性') ?? 100,
+    confusionResistPct: parseResistPct(master.resistances, '混乱耐性') ?? 100,
+    instantDeathResistPct: parseResistPct(master.resistances, '即死耐性') ?? 100,
+    base: {
+      str: master.baseStats.str ?? 10,
+      wis: master.baseStats.wis ?? 10,
+      spr: master.baseStats.spr ?? 10,
+      vit: master.baseStats.vit ?? 10,
+      agi: master.baseStats.agi ?? 10,
+      luk: master.baseStats.luk ?? 10,
+    },
+    skills,
+    mageSpells: mage.known,
+    priestSpells: priest.known,
+    spellUses: { ...mage.uses, ...priest.uses },
+    breathKinds,
+    breathUses: breathKinds,
+    breathPower: master.breathPower ?? 0,
+    actionsPerTurn: skills.some((s) => s.includes('3回行動'))
+      ? 3
+      : skills.some((s) => s.includes('2回行動') || s.includes('連続行動'))
+        ? 2
+        : 1,
+    speedMult: speedMultFromSkills(skills),
+    ranged: skills.some((s) => s.includes('遠距離攻撃')),
+    meleeApt: skills.some((s) => s.includes('近距離攻撃適正')),
+    rangedApt: skills.some((s) => s.includes('遠距離攻撃適正')),
+    sleepAttack: skills.some((s) => s.includes('眠り攻撃')),
+    mentalAttack: skills.some((s) => s.includes('精神攻撃')),
+    rescue: skills.some((s) => s.includes('救出')),
+    defending: false,
+    asleep: false,
+    confused: false,
+    shieldBarrier: false,
+    magicBarrier: false,
+    attackUp: false,
+    actionsLeft: 0,
+    actedThisTurn: false,
+    deadAtTurnStart: false,
+    deathCounted: false,
+  };
+}
+
+function allyCombatant(input: BattleAllyInput, position: number): Combatant {
+  const a = input.analysis;
+  const s = a.stats;
+  const skills = a.activeSkills.map((o) => o.label);
+  const isMage = input.classNames.some((c) => ['魔法使い', '賢者', '秘法剣士'].some((n) => c.includes(n)));
+  const isPriest = input.classNames.some((c) => ['僧侶', '賢者', '君主', '修道者'].some((n) => c.includes(n)));
+  const mageSpells = isMage
+    ? ALL_MAGE.filter((name) => {
+        if (name === 'ニュークリア') return input.level >= 50;
+        if (name === 'サンダーボルト') return input.level >= 30;
+        return true;
+      })
+    : [];
+  const priestSpells = isPriest
+    ? ALL_PRIEST.filter((name) => {
+        if (name === 'パーティヒール' || name === 'フルヒール') return input.level >= 30;
+        return true;
+      })
+    : [];
+  const spellUses: Record<string, number> = {};
+  for (const name of [...mageSpells, ...priestSpells]) spellUses[name] = 1;
+  const breathKinds = skills.filter((x) => /ブレス/.test(x) && !/結界|耐性|弱い|強い|軽減|強化|増幅/.test(x)).length;
+  // ブレス威力推定: 体力²/25 × (1+Lv依存×1.5) × 5 × (1+ブレス威力%/100)。Lv依存は近似。
+  const lvFactorApprox = Math.min(40, input.level / 4);
+  const breathPower =
+    breathKinds > 0
+      ? ((s.vit * s.vit) / 25) * (1 + lvFactorApprox * 1.5) * 5 * (1 + a.breathAmpPct / 100)
+      : 0;
+  const cut = (needle: string) => {
+    let pct = 0;
+    for (const label of skills) {
+      const m = label.match(new RegExp(`\\[-(\\d+(?:\\.\\d+)?)%\\]${needle}`));
+      if (m) pct += Number(m[1]);
+    }
+    return Math.max(0.01, 1 - pct / 100);
+  };
+  const strong = (needle: string) => {
+    let mult = 1;
+    for (const label of skills) {
+      const m = label.match(new RegExp(`\\[(\\d+)\\/(\\d+)\\]${needle}`));
+      if (m) mult *= Number(m[1]) / Number(m[2]);
+      if (label.includes(`[弱点]${needle}`)) mult *= 2;
+    }
+    return mult;
+  };
+  const spellResist: Record<string, number> = {};
+  const spellNames: Record<string, string> = {
+    マジックアロー: '魔矢',
+    ファイヤーボール: '火炎',
+    ブリザード: '吹雪',
+    サンダーボルト: '稲妻',
+    ニュークリア: '核撃',
+  };
+  for (const [spell, el] of Object.entries(spellNames)) {
+    let mult = 1;
+    if (skills.some((x) => x.includes(`[抵抗]${spell}`))) mult *= 2 / 3;
+    if (skills.some((x) => x.includes(`[耐性]${spell}`))) mult *= 1 / 3;
+    if (skills.some((x) => x.includes(`[弱点]${spell}`))) mult *= 2;
+    spellResist[el] = mult;
+  }
+  const statusResist = (needle: string) => {
+    if (skills.some((x) => x.includes(`${needle}無効`))) return 0;
+    let pct = 100;
+    for (const label of skills) {
+      const m = label.match(new RegExp(`\\[(\\d+)\\/(\\d+)\\]${needle}`));
+      if (m) pct *= Number(m[1]) / Number(m[2]);
+    }
+    return pct;
+  };
+  return {
+    side: 'ally',
+    name: input.name,
+    level: input.level,
+    position,
+    maxHp: Math.max(1, Math.round(s.hp)),
+    hp: Math.max(1, Math.round(s.hp)),
+    atk: s.atk,
+    hit: s.hitPct,
+    hits: Math.max(1, Math.round(s.hits)),
+    critPct: s.critPct,
+    def: s.def,
+    eva: s.eva,
+    mag: s.mag,
+    heal: s.heal,
+    mdef: s.mdef,
+    additionalDamage: a.additionalDamage.final,
+    atkPower: 1 + a.atkAmpPct / 100,
+    critPower: 1 + a.critAmpPct / 100,
+    magPower: 1 + a.magAmpPct / 100,
+    physResist: Math.max(0.01, 1 - a.physCutPct / 100) * strong('攻撃に強い'),
+    magicResist: cut('魔法ダメージ軽減') * strong('魔法に強い'),
+    breathResist: cut('ブレスダメージ軽減') * strong('ブレスに強い'),
+    spellResist,
+    sleepResistPct: statusResist('眠り'),
+    confusionResistPct: statusResist('混乱'),
+    instantDeathResistPct: statusResist('即死'),
+    base: { str: s.str, wis: s.wis, spr: s.spr, vit: s.vit, agi: s.agi, luk: s.luk },
+    skills,
+    mageSpells,
+    priestSpells,
+    spellUses,
+    breathKinds: Math.min(3, breathKinds),
+    breathUses: Math.min(3, breathKinds),
+    breathPower,
+    actionsPerTurn:
+      skills.some((x) => x.includes('3回行動'))
+        ? 3
+        : skills.some((x) => x.includes('連続行動')) ||
+            (input.classNames.some((c) => c.includes('盗賊')) && input.level >= 30)
+          ? 2
+          : 1,
+    speedMult: speedMultFromSkills(skills),
+    ranged: skills.some((x) => x.includes('遠距離攻撃')),
+    meleeApt: skills.some((x) => x.includes('近距離攻撃適正')),
+    rangedApt: skills.some((x) => x.includes('遠距離攻撃適正')),
+    sleepAttack: skills.some((x) => x.includes('眠り攻撃')),
+    mentalAttack: skills.some((x) => x.includes('精神攻撃')),
+    rescue: input.classNames.some((c) => c.includes('僧侶')) && input.level >= 70,
+    defending: false,
+    asleep: false,
+    confused: false,
+    shieldBarrier: false,
+    magicBarrier: false,
+    attackUp: false,
+    actionsLeft: 0,
+    actedThisTurn: false,
+    deadAtTurnStart: false,
+    deathCounted: false,
+  };
+}
+
+// ---------- 戦闘 ----------
+interface BattleState {
+  allies: Combatant[];
+  enemies: Combatant[];
+  barriers: Record<Side, Record<BarrierKind, number>>;
+  rng: () => number;
+  log: string[] | null;
+  turn: number;
+}
+
+function alive(list: Combatant[]): Combatant[] {
+  return list.filter((c) => c.hp > 0);
+}
+
+function sideList(st: BattleState, side: Side): Combatant[] {
+  return side === 'ally' ? st.allies : st.enemies;
+}
+
+function logLine(st: BattleState, text: string) {
+  if (st.log && st.log.length < 400) st.log.push(text);
+}
+
+/** 狙われ率: 序数 i の重み 1/2^(i+1)、最後の2体は同率（Wiki隊列表） */
+function pickTarget(st: BattleState, targets: Combatant[]): Combatant | null {
+  const pool = alive(targets).sort((a, b) => a.position - b.position);
+  if (pool.length === 0) return null;
+  const weights = pool.map((_, i) => {
+    const exp = i === pool.length - 1 && pool.length > 1 ? i : i + 1;
+    return 1 / Math.pow(2, exp);
+  });
+  const total = weights.reduce((x, y) => x + y, 0);
+  let r = st.rng() * total;
+  for (let i = 0; i < pool.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return pool[i];
+  }
+  return pool[pool.length - 1];
+}
+
+/** 隊列の攻撃補正（Wiki式） */
+function formationMult(actor: Combatant, alliesOfActor: Combatant[]): number {
+  const living = alive(alliesOfActor);
+  const front = living.filter((c) => c.position < actor.position).length;
+  const back = living.filter((c) => c.position > actor.position).length;
+  const melee = !actor.ranged;
+  let penalty: number;
+  if (actor.meleeApt && actor.rangedApt) penalty = Math.pow(0.85, front + back);
+  else if (melee) penalty = Math.pow(0.85, front);
+  else penalty = Math.pow(0.85, back);
+  let bonus = 1;
+  if (actor.meleeApt && actor.rangedApt) bonus = Math.pow(1.05, front + back);
+  else if (melee && actor.meleeApt) bonus = Math.pow(1.05, back);
+  else if (!melee && actor.rangedApt) bonus = Math.pow(1.05, front);
+  return penalty * bonus;
+}
+
+function applyBarrier(st: BattleState, target: Combatant, kind: BarrierKind, damage: number): number {
+  const store = st.barriers[target.side];
+  if (store[kind] > 0) {
+    store[kind] -= 1;
+    return damage / 3;
+  }
+  return damage;
+}
+
+function dealDamage(st: BattleState, target: Combatant, damage: number, kind: BarrierKind): number {
+  let dmg = applyBarrier(st, target, kind, damage);
+  if (target.defending) dmg /= 2;
+  if (kind === 'phys' && target.shieldBarrier) dmg *= 0.8;
+  if (kind === 'magic' && target.magicBarrier) dmg *= 0.8;
+  dmg = Math.max(0, Math.floor(dmg));
+  target.hp = Math.max(0, target.hp - dmg);
+  if (target.hp === 0) tryRescue(st, target);
+  return dmg;
+}
+
+function tryRescue(st: BattleState, fallen: Combatant) {
+  const rescuers = alive(sideList(st, fallen.side))
+    .filter((c) => c !== fallen && c.rescue && !c.asleep && c.actionsLeft > 0)
+    .sort((a, b) => a.position - b.position);
+  for (const r of rescuers) {
+    const healSpell = ['フルヒール', 'ヒールプラス', 'パーティヒール', 'ヒール'].find(
+      (n) => r.priestSpells.includes(n) && (r.spellUses[n] ?? 0) > 0
+    );
+    if (!healSpell) continue;
+    r.spellUses[healSpell] -= 1;
+    r.actionsLeft -= 1;
+    const amount =
+      healSpell === 'フルヒール'
+        ? fallen.maxHp
+        : (r.heal + 50) * randA(st.rng, r.base.luk) * r.magPower * (healSpell === 'ヒールプラス' ? 2.5 : 1);
+    fallen.hp = Math.min(fallen.maxHp, Math.max(1, Math.floor(amount)));
+    logLine(st, `  ${r.name}の救出！ ${fallen.name}がHP${fallen.hp}で蘇生`);
+    return;
+  }
+}
+
+function statusChance(st: BattleState, basePct: number, target: Combatant, resistPct: number): boolean {
+  // 近似: 基礎率 × 耐性% × 運補正
+  const luckFactor = Math.max(0.05, (100 - (target.base.luk - 10) * 2) / 100);
+  const pct = Math.min(95, basePct * (resistPct / 100) * luckFactor);
+  return st.rng() * 100 < pct;
+}
+
+function physicalAttack(st: BattleState, actor: Combatant, foes: Combatant[]) {
+  const crit = st.rng() * 100 < actor.critPct;
+  const form = formationMult(actor, sideList(st, actor.side));
+  let total = 0;
+  let hitCount = 0;
+  const doubleSword = hasSkill(actor, '双剣');
+  for (let i = 0; i < actor.hits; i++) {
+    const target = pickTarget(st, foes);
+    if (!target) break;
+    // 命中精度減衰: 2撃目60%、以降×0.9（双剣は1撃遅れ）
+    const decayIndex = doubleSword ? Math.max(0, i - 1) : i;
+    const hitDecay = decayIndex === 0 ? 1 : 0.6 * Math.pow(0.9, decayIndex - 1);
+    const dmgDecay = hasSkill(actor, '連続攻撃') ? 1 : i <= 1 ? 1 : Math.pow(0.9, i - 1);
+    const evaEff = target.eva * (target.asleep ? 1 / 3 : 1) * (0.5 + 0.5 * (target.hp / target.maxHp));
+    const hitEff = actor.hit * hitDecay;
+    // 近似命中率 + 最低/最高命中率（Wiki補正）
+    let minHit = 5;
+    if (hasSkill(actor, '命中スキル')) minHit *= 2;
+    if (hasSkill(target, '回避スキル')) minHit *= 0.6;
+    if (target.base.agi > 20) minHit *= Math.pow(0.88, target.base.agi - 20);
+    let minEva = 5;
+    if (hasSkill(target, '回避スキル')) minEva *= 0.6;
+    if (target.base.agi > 20) minEva *= Math.pow(0.88, target.base.agi - 20);
+    if (hasSkill(target, '見切り')) minEva = 30;
+    const rawRate = hitEff + evaEff > 0 ? (hitEff / (hitEff + evaEff)) * 100 : 50;
+    const rate = Math.min(100 - minEva, Math.max(minHit, rawRate));
+    if (st.rng() * 100 >= rate) continue;
+    hitCount += 1;
+    const atkRoll = actor.atk * randA(st.rng, actor.base.luk);
+    const defRoll = target.def * randA(st.rng, target.base.luk) * (crit ? 0.5 : 1);
+    let dmg =
+      (atkRoll - defRoll + actor.additionalDamage) *
+      actor.atkPower *
+      (actor.attackUp ? 1.2 : 1) *
+      form *
+      dmgDecay *
+      target.physResist;
+    if (crit) dmg *= actor.critPower;
+    total += dealDamage(st, target, dmg, 'phys');
+    if (target.hp > 0 && actor.sleepAttack && !target.asleep) {
+      if (statusChance(st, 10, target, target.sleepResistPct)) {
+        target.asleep = true;
+        logLine(st, `  ${target.name}は眠ってしまった`);
+      }
+    }
+    if (target.hp > 0 && actor.mentalAttack && !target.confused) {
+      if (statusChance(st, 10, target, target.confusionResistPct)) {
+        target.confused = true;
+        logLine(st, `  ${target.name}は混乱した`);
+      }
+    }
+  }
+  logLine(
+    st,
+    `${actor.name}の物理攻撃${crit ? '（必殺）' : ''}: ${hitCount}/${actor.hits}ヒット 合計${total}ダメージ`
+  );
+}
+
+function magicAttack(st: BattleState, actor: Combatant, foes: Combatant[], spell: string) {
+  actor.spellUses[spell] = Math.max(0, (actor.spellUses[spell] ?? 1) - 1);
+  if (spell === 'スリープクラウド') {
+    const range = Math.floor(12 + actor.level / 6);
+    const targets = alive(foes).sort((a, b) => a.position - b.position).slice(0, range);
+    let slept = 0;
+    for (const t of targets) {
+      if (!t.asleep && statusChance(st, 50, t, t.sleepResistPct)) {
+        t.asleep = true;
+        slept += 1;
+      }
+    }
+    logLine(st, `${actor.name}のスリープクラウド: ${slept}体が眠った`);
+    return;
+  }
+  const def = MAGE_SPELLS[spell];
+  if (!def) return;
+  const range = def.range(actor.level);
+  let targets: Combatant[];
+  if (spell === 'マジックアロー') {
+    targets = [0, 1, 2].map(() => pickTarget(st, foes)).filter((t): t is Combatant => !!t);
+  } else if (spell === 'サンダーボルト') {
+    const t = pickTarget(st, foes);
+    targets = t ? [t] : [];
+  } else {
+    targets = alive(foes).sort((a, b) => a.position - b.position).slice(0, range);
+  }
+  const baseVal = typeof def.base === 'function' ? def.base(actor.level) : def.base;
+  const addDmg = baseVal * (1 + actor.level / 20);
+  let total = 0;
+  for (const target of targets) {
+    if (target.hp <= 0) continue;
+    const rA = randA(st.rng, actor.base.luk);
+    const rB = randB(st.rng, actor.base.luk);
+    const mdef = target.mdef * (spell === 'ニュークリア' ? 0.5 : 1);
+    const body = actor.mag * rA * def.coef - mdef * rA * 0.5 + addDmg;
+    const pierce = (actor.mag * 0.1 + addDmg * 0.2) * rB * (spell === 'ニュークリア' ? 1.5 : 1);
+    const dmg =
+      (body * lvLimit(actor.level) + pierce) *
+      actor.magPower *
+      target.magicResist *
+      (target.spellResist[def.element] ?? 1);
+    total += dealDamage(st, target, Math.max(0, dmg), 'magic');
+  }
+  logLine(st, `${actor.name}の${spell}: 合計${total}ダメージ`);
+}
+
+function breathAttack(st: BattleState, actor: Combatant, foes: Combatant[]) {
+  actor.breathUses = Math.max(0, actor.breathUses - 1);
+  const range = Math.max(1, Math.floor((actor.base.vit + 1) / 2));
+  const targets = alive(foes).sort((a, b) => a.position - b.position).slice(0, range);
+  const strong = actor.hp / actor.maxHp >= 0.99 && st.rng() < 0.5;
+  let total = 0;
+  for (const target of targets) {
+    // ブレス回避: 敏捷21以上のボーナス近似
+    const evadePct = target.base.agi > 20 ? Math.min(50, (target.base.agi - 20) * 2) : 0;
+    if (st.rng() * 100 < evadePct) continue;
+    const dmg =
+      actor.breathPower *
+      randB(st.rng, actor.base.luk) *
+      (actor.hp / actor.maxHp) *
+      (strong ? 1.8 : 1) *
+      target.breathResist;
+    total += dealDamage(st, target, dmg, 'breath');
+  }
+  logLine(st, `${actor.name}の${strong ? '強烈な' : ''}ブレス: 合計${total}ダメージ`);
+}
+
+function priestAction(st: BattleState, actor: Combatant): boolean {
+  const friends = alive(sideList(st, actor.side));
+  const usable = (n: string) => actor.priestSpells.includes(n) && (actor.spellUses[n] ?? 0) > 0;
+  // キュア最優先
+  const afflicted = friends.find((c) => c !== actor && (c.asleep || c.confused));
+  if (afflicted && usable('キュア')) {
+    actor.spellUses['キュア'] -= 1;
+    if (afflicted.asleep) afflicted.asleep = false;
+    else afflicted.confused = false;
+    logLine(st, `${actor.name}のキュア: ${afflicted.name}が回復`);
+    return true;
+  }
+  const hurt = friends.filter((c) => c.hp / c.maxHp <= 0.7);
+  const critical = friends.filter((c) => c.hp / c.maxHp <= 0.5);
+  const healAmount = (mult: number) =>
+    Math.floor((actor.heal + 50) * randA(st.rng, actor.base.luk) * actor.magPower * mult);
+  if (hurt.length >= 2 && usable('パーティヒール')) {
+    actor.spellUses['パーティヒール'] -= 1;
+    for (const c of friends) c.hp = Math.min(c.maxHp, c.hp + healAmount(1));
+    logLine(st, `${actor.name}のパーティヒール`);
+    return true;
+  }
+  if (critical.length >= 1 && usable('フルヒール')) {
+    actor.spellUses['フルヒール'] -= 1;
+    const t = critical.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+    t.hp = t.maxHp;
+    logLine(st, `${actor.name}のフルヒール: ${t.name}全回復`);
+    return true;
+  }
+  if (hurt.length >= 1 && (usable('ヒールプラス') || usable('ヒール'))) {
+    const spell = usable('ヒールプラス') ? 'ヒールプラス' : 'ヒール';
+    actor.spellUses[spell] -= 1;
+    const t = hurt.sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+    t.hp = Math.min(t.maxHp, t.hp + healAmount(spell === 'ヒールプラス' ? 2.5 : 1));
+    logLine(st, `${actor.name}の${spell}: ${t.name}を回復`);
+    return true;
+  }
+  // バリア（戦闘中1回・永続の近似）
+  const party = sideList(st, actor.side);
+  if (actor.priestSpells.includes('シールドバリア') && !party.some((c) => c.shieldBarrier)) {
+    for (const c of party) c.shieldBarrier = true;
+    logLine(st, `${actor.name}のシールドバリア`);
+    return true;
+  }
+  if (actor.priestSpells.includes('マジックバリア') && !party.some((c) => c.magicBarrier)) {
+    for (const c of party) c.magicBarrier = true;
+    logLine(st, `${actor.name}のマジックバリア`);
+    return true;
+  }
+  return false;
+}
+
+type ActionKind = 'breath' | 'priest' | 'mage' | 'physical' | 'defend';
+
+function chooseAction(st: BattleState, actor: Combatant): { kind: ActionKind; spell?: string } {
+  // 行動優先順位: ブレス > 僧侶魔法 > 魔法使い魔法 > 物理 > 防御（近似の行動率）
+  if (actor.breathKinds > 0 && actor.breathUses > 0 && st.rng() < 0.5) return { kind: 'breath' };
+  if (actor.priestSpells.length > 0 && st.rng() < 0.8) {
+    // 条件を満たすかは実行時に判定し、満たさなければ次へ落とすため仮選択
+    return { kind: 'priest' };
+  }
+  const usableMage = actor.mageSpells.filter(
+    (n) => n !== 'アタックアップ' && (actor.spellUses[n] ?? 0) > 0
+  );
+  if (usableMage.length > 0 && st.rng() < 0.7) {
+    // 後から覚える呪文ほど使いやすい近似: 重みを後方ほど大きく
+    const weights = usableMage.map((_, i) => i + 1);
+    let r = st.rng() * weights.reduce((x, y) => x + y, 0);
+    for (let i = 0; i < usableMage.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return { kind: 'mage', spell: usableMage[i] };
+    }
+    return { kind: 'mage', spell: usableMage[usableMage.length - 1] };
+  }
+  if (actor.mageSpells.includes('アタックアップ') && !actor.attackUp && st.rng() < 0.3) {
+    actor.attackUp = true;
+    logLine(st, `${actor.name}のアタックアップ`);
+    return { kind: 'physical' };
+  }
+  return { kind: 'physical' };
+}
+
+function runBattle(
+  allyInputs: BattleAllyInput[],
+  enemyMasters: { master: EnemyMasterRecord; count: number }[],
+  rng: () => number,
+  maxTurns: number,
+  collectLog: boolean
+): { outcome: 'win' | 'lose' | 'draw'; turns: number; allies: Combatant[]; log: string[] } {
+  const allies = allyInputs.map((input, i) => allyCombatant(input, i));
+  const enemies: Combatant[] = [];
+  let pos = 0;
+  for (const { master, count } of enemyMasters) {
+    for (let i = 0; i < count; i++) {
+      enemies.push(enemyCombatant(master, pos++, count > 1 ? `${String.fromCharCode(65 + i)}` : ''));
+    }
+  }
+  const st: BattleState = {
+    allies,
+    enemies,
+    barriers: {
+      ally: { phys: 0, magic: 0, breath: 0 },
+      enemy: { phys: 0, magic: 0, breath: 0 },
+    },
+    rng,
+    log: collectLog ? [] : null,
+    turn: 0,
+  };
+
+  for (let turn = 1; turn <= maxTurns; turn++) {
+    st.turn = turn;
+    logLine(st, `--- ${turn}ターン目 ---`);
+    // 10ターン目に呪文使用回数+1回復
+    if (turn === 10) {
+      for (const c of [...allies, ...enemies]) {
+        for (const name of Object.keys(c.spellUses)) c.spellUses[name] += 1;
+      }
+    }
+    // 自動結界Lv◯: ◯ターン目に◯枚（近似解釈）
+    for (const c of [...allies, ...enemies]) {
+      if (c.hp <= 0) continue;
+      for (const [needle, kind] of [
+        ['物理結界Lv', 'phys'],
+        ['魔法結界Lv', 'magic'],
+        ['ブレス結界Lv', 'breath'],
+      ] as [string, BarrierKind][]) {
+        for (const s of c.skills) {
+          const m = s.match(new RegExp(`${needle}(\\d+)`));
+          if (m && Number(m[1]) === turn) {
+            const store = st.barriers[c.side];
+            store[kind] = Math.max(store[kind], Number(m[1]));
+          }
+        }
+      }
+    }
+    for (const c of [...allies, ...enemies]) {
+      c.defending = false;
+      c.actedThisTurn = false;
+      c.deadAtTurnStart = c.hp <= 0;
+      let actions = c.actionsPerTurn;
+      if (hasSkill(c, '重装') && !hasSkill(c, '重装無効') && turn % 2 === 0) actions = 0;
+      if (hasSkill(c, 'まどろみ') && turn % 3 !== 0) actions = 0;
+      c.actionsLeft = c.hp > 0 ? actions : 0;
+    }
+
+    // 行動順決定: 行動ごとに速度を振る
+    interface Queued {
+      actor: Combatant;
+      speed: number;
+    }
+    const queue: Queued[] = [];
+    for (const c of [...allies, ...enemies]) {
+      for (let i = 0; i < c.actionsLeft; i++) {
+        queue.push({ actor: c, speed: c.base.agi * randB(rng, c.base.luk) * c.speedMult });
+      }
+    }
+    queue.sort((a, b) => b.speed - a.speed);
+
+    for (const { actor } of queue) {
+      if (alive(enemies).length === 0 || alive(allies).length === 0) break;
+      if (actor.hp <= 0 || actor.deadAtTurnStart) continue;
+      if (actor.actionsLeft <= 0) continue;
+      actor.actionsLeft -= 1;
+      actor.actedThisTurn = true;
+      if (actor.asleep) {
+        // 自身の行動を消費して起床判定
+        if (rng() * 100 < 60 + (actor.base.luk - 10) * 0.75) {
+          actor.asleep = false;
+          logLine(st, `${actor.name}は目を覚ました`);
+        } else {
+          logLine(st, `${actor.name}は眠っている`);
+        }
+        continue;
+      }
+      const foes = actor.confused
+        ? [...allies, ...enemies].filter((c) => c !== actor)
+        : actor.side === 'ally'
+          ? enemies
+          : allies;
+      const choice = chooseAction(st, actor);
+      if (choice.kind === 'breath') {
+        breathAttack(st, actor, foes);
+      } else if (choice.kind === 'priest' && !actor.confused) {
+        if (!priestAction(st, actor)) physicalAttack(st, actor, foes);
+      } else if (choice.kind === 'mage' && choice.spell) {
+        const targets = actor.confused ? sideList(st, actor.side) : foes;
+        magicAttack(st, actor, targets, choice.spell);
+      } else {
+        physicalAttack(st, actor, foes);
+      }
+    }
+
+    // ターン終了: 回復能力・全体回復（近似: スキル%をそのまま適用）
+    for (const c of [...allies, ...enemies]) {
+      if (c.hp <= 0) continue;
+      for (const s of c.skills) {
+        const rec = s.match(/\[(\d+(?:\.\d+)?)%\]回復能力/);
+        if (rec) c.hp = Math.min(c.maxHp, c.hp + Math.floor((c.maxHp * Number(rec[1])) / 100));
+        const all = s.match(/\[(\d+(?:\.\d+)?)%\]全体回復/);
+        if (all) {
+          for (const f of alive(sideList(st, c.side))) {
+            f.hp = Math.min(f.maxHp, f.hp + Math.floor((c.heal * Number(all[1])) / 100));
+          }
+        }
+      }
+      if (c.confused && rng() < 0.5) c.confused = false;
+    }
+
+    if (alive(enemies).length === 0) return { outcome: 'win', turns: turn, allies, log: st.log ?? [] };
+    if (alive(allies).length === 0) return { outcome: 'lose', turns: turn, allies, log: st.log ?? [] };
+  }
+  return { outcome: 'draw', turns: maxTurns, allies, log: st.log ?? [] };
+}
+
+/** バベル指定階層の敵編成（公式カタログ） */
+export function babelFloorEnemies(floor: number): { master: EnemyMasterRecord; count: number }[] {
+  const record = createBabelCatalogRecord();
+  const entry = record.floors.find((f) => f.floor === floor);
+  if (!entry) return [];
+  const masterMap = new Map(BABEL_ENEMY_MASTER.map((m) => [m.name, m]));
+  const out: { master: EnemyMasterRecord; count: number }[] = [];
+  for (const slot of entry.enemies) {
+    const master = masterMap.get(slot.masterName ?? slot.name);
+    if (master) out.push({ master, count: slot.count ?? 1 });
+  }
+  return out;
+}
+
+export function runBattleMonteCarlo(
+  allyInputs: BattleAllyInput[],
+  options: BattleSimOptions
+): BattleSimResult {
+  const trials = Math.max(1, Math.min(10000, Math.floor(options.trials)));
+  const maxTurns = options.maxTurns ?? 20;
+  const enemyMasters = babelFloorEnemies(options.floor);
+  const rng = mulberry32(options.seed);
+  let wins = 0;
+  let losses = 0;
+  let draws = 0;
+  let turnSum = 0;
+  const deathCounts = allyInputs.map(() => 0);
+  const buckets = [
+    { label: '0-25%', count: 0 },
+    { label: '25-50%', count: 0 },
+    { label: '50-75%', count: 0 },
+    { label: '75-100%', count: 0 },
+  ];
+  let remainingSum = 0;
+  let log: string[] = [];
+  for (let i = 0; i < trials; i++) {
+    const result = runBattle(allyInputs, enemyMasters, rng, maxTurns, Boolean(options.collectLog) && i === 0);
+    if (i === 0) log = result.log;
+    turnSum += result.turns;
+    if (result.outcome === 'win') wins += 1;
+    else if (result.outcome === 'lose') losses += 1;
+    else draws += 1;
+    result.allies.forEach((c, idx) => {
+      if (c.hp <= 0) deathCounts[idx] += 1;
+    });
+    const totalMax = result.allies.reduce((x, c) => x + c.maxHp, 0);
+    const totalHp = result.allies.reduce((x, c) => x + c.hp, 0);
+    const pct = totalMax > 0 ? (totalHp / totalMax) * 100 : 0;
+    remainingSum += pct;
+    if (result.outcome === 'win') {
+      const b = pct < 25 ? 0 : pct < 50 ? 1 : pct < 75 ? 2 : 3;
+      buckets[b].count += 1;
+    }
+  }
+  const winRate = wins / trials;
+  return {
+    floor: options.floor,
+    trials,
+    seed: options.seed,
+    wins,
+    losses,
+    draws,
+    winRate,
+    winRateStdErrPct: Math.sqrt((winRate * (1 - winRate)) / trials) * 100,
+    avgTurns: turnSum / trials,
+    deathRatePct: allyInputs.map((input, i) => ({
+      name: input.name,
+      pct: (deathCounts[i] / trials) * 100,
+    })),
+    remainingHpBuckets: buckets,
+    avgRemainingHpPct: remainingSum / trials,
+    enemyNames: enemyMasters.map(({ master, count }) => `${master.name}×${count}`),
+    log,
+    approximations: BATTLE_SIM_APPROXIMATIONS,
+    unimplemented: BATTLE_SIM_UNIMPLEMENTED,
+  };
+}
