@@ -33,6 +33,12 @@ import type {
   InventoryItemRecord,
   InventoryStore,
 } from '../types/inventory';
+import {
+  PANDORA_CAPACITY,
+  type PandoraEntry,
+  type PandoraStore,
+} from '../types/pandora';
+import { getEquipmentSignature } from '../utils/calculator';
 import { useItemRegistry } from '../utils/itemRegistry';
 import {
   emptyInventoryStore,
@@ -44,6 +50,9 @@ import {
 interface InventoryViewProps {
   savedBuilds: SavedBuild[];
   savedParties: SavedParty[];
+  /** パンドラボックス全体設定（最大5種） */
+  pandoraStore: PandoraStore;
+  onSavePandora: (store: PandoraStore) => void;
 }
 
 type InventoryTab = 'items' | 'characters';
@@ -61,10 +70,15 @@ function makeItemSignature(
   superRareId: string | null,
   gemModId: string | null
 ): string {
-  return `${itemId}|${normalTitleId}|${superRareId ?? ''}|${gemModId ?? ''}`;
+  return getEquipmentSignature({ itemId, normalTitleId, superRareId, gemModId });
 }
 
-export function InventoryView({ savedBuilds, savedParties }: InventoryViewProps) {
+export function InventoryView({
+  savedBuilds,
+  savedParties,
+  pandoraStore,
+  onSavePandora,
+}: InventoryViewProps) {
   const { itemMap, items: catalogItems, gemItems } = useItemRegistry();
 
   const [store, setStore] = useState<InventoryStore>(() => loadInventoryStore() ?? emptyInventoryStore());
@@ -211,6 +225,81 @@ export function InventoryView({ savedBuilds, savedParties }: InventoryViewProps)
     const gem = rec.gemModId ? itemMap[rec.gemModId] : null;
     if (!item) return `未収録ID: ${rec.itemId}`;
     return `${sr ? sr.name : ''}${nt && nt.id !== 'none' ? nt.name : ''}${item.name}${gem ? ` [${gem.name}改造]` : ''}`;
+  }
+
+  // --- パンドラボックス（全体設定・最大5種） ---
+  const pandoraSignatures = useMemo(
+    () => new Set(pandoraStore.entries.map((e) => getEquipmentSignature(e))),
+    [pandoraStore.entries]
+  );
+
+  function formatPandoraName(entry: PandoraEntry): string {
+    const item = itemMap[entry.itemId];
+    const nt = NORMAL_TITLE_MAP[entry.normalTitleId];
+    const sr = entry.superRareId ? SUPER_RARE_MAP[entry.superRareId] : null;
+    const gem = entry.gemModId ? itemMap[entry.gemModId] : null;
+    if (!item) return `未収録ID: ${entry.itemId}`;
+    return `†${sr ? sr.name : ''}${nt && nt.id !== 'none' ? nt.name : ''}${item.name}${gem ? ` [${gem.name}改造]` : ''}`;
+  }
+
+  /** 同一シグネチャの所持個数合計（箱用+1の充足確認用。個数自体は変更しない） */
+  function ownedQuantityFor(entry: PandoraEntry): number {
+    const sig = getEquipmentSignature(entry);
+    return store.items
+      .filter((rec) => getEquipmentSignature(rec) === sig)
+      .reduce((sum, rec) => sum + rec.quantity, 0);
+  }
+
+  function handleTogglePandora(rec: InventoryItemRecord) {
+    const entry: PandoraEntry = {
+      itemId: rec.itemId,
+      normalTitleId: rec.normalTitleId,
+      superRareId: rec.superRareId,
+      gemModId: rec.gemModId,
+    };
+    const sig = getEquipmentSignature(entry);
+    if (pandoraSignatures.has(sig)) {
+      onSavePandora({
+        version: 1,
+        entries: pandoraStore.entries.filter((e) => getEquipmentSignature(e) !== sig),
+      });
+      setNotice(`「${formatInventoryName(rec)}」をパンドラボックスから外しました`);
+      return;
+    }
+    if (pandoraStore.entries.length >= PANDORA_CAPACITY) {
+      setNotice(`パンドラボックスは最大${PANDORA_CAPACITY}種です。先にどれかを外してください`);
+      return;
+    }
+    onSavePandora({ version: 1, entries: [...pandoraStore.entries, entry] });
+    setNotice(
+      `「${formatInventoryName(rec)}」をパンドラボックスに登録しました（箱用に同名装備がもう1つ必要です）`
+    );
+  }
+
+  /** 枠の入れ替え・解除（slotIndex の登録を置換する。空文字なら解除） */
+  function handleReplacePandoraSlot(slotIndex: number, signature: string) {
+    const entries = [...pandoraStore.entries];
+    if (!signature) {
+      entries.splice(slotIndex, 1);
+      onSavePandora({ version: 1, entries });
+      setNotice('パンドラボックスの登録を解除しました');
+      return;
+    }
+    const rec = store.items.find((r) => getEquipmentSignature(r) === signature);
+    if (!rec) return;
+    const entry: PandoraEntry = {
+      itemId: rec.itemId,
+      normalTitleId: rec.normalTitleId,
+      superRareId: rec.superRareId,
+      gemModId: rec.gemModId,
+    };
+    // 他枠と重複する場合はそちらを外してから入れる
+    const deduped = entries.filter(
+      (e, i) => i === slotIndex || getEquipmentSignature(e) !== signature
+    );
+    deduped[slotIndex] = entry;
+    onSavePandora({ version: 1, entries: deduped.slice(0, PANDORA_CAPACITY) });
+    setNotice(`パンドラボックス枠${slotIndex + 1}を「${formatInventoryName(rec)}」に入れ替えました`);
   }
 
   function handleAddItem() {
@@ -587,6 +676,71 @@ export function InventoryView({ savedBuilds, savedParties }: InventoryViewProps)
         </div>
       )}
 
+      {/* パンドラボックス（全体設定・最大5種） */}
+      <section className="mb-5 rounded-xl border border-[#D99B26]/35 bg-[#151C25] p-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold text-[#F8FAFC]">
+            †パンドラボックス（{pandoraStore.entries.length}/{PANDORA_CAPACITY}種）
+          </h2>
+          <p className="text-[11px] text-[#94A3B8]">
+            登録と完全一致した装備は戦闘能力値1.5倍（マイナス・必殺率含む、攻撃回数は小手のみ、基本能力値は対象外）
+          </p>
+        </div>
+        <p className="mt-1 text-[11px] leading-relaxed text-[#94A3B8]">
+          所持装備から選んで登録できます。箱に入れる分として同名装備がもう1つ必要です（必要個数+1）。
+          所持個数自体は自動変更しません。編成・PT画面では一致装備に†が付き、計算へ反映されます。
+        </p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+          {Array.from({ length: PANDORA_CAPACITY }, (_, slotIndex) => {
+            const entry = pandoraStore.entries[slotIndex] ?? null;
+            const owned = entry ? ownedQuantityFor(entry) : 0;
+            return (
+              <div
+                key={slotIndex}
+                className={`rounded-lg border p-2.5 ${
+                  entry ? 'border-[#D99B26]/50 bg-[#1B2430]' : 'border-white/10 bg-[#18202B]'
+                }`}
+              >
+                <p className="text-[11px] text-[#94A3B8]">枠{slotIndex + 1}</p>
+                <p
+                  className={`mt-0.5 min-h-[2.2em] text-xs font-semibold leading-snug ${
+                    entry ? 'text-[#FDE68A]' : 'text-[#64748B]'
+                  }`}
+                >
+                  {entry ? formatPandoraName(entry) : '未登録'}
+                </p>
+                {entry && (
+                  <p className={`text-[11px] ${owned >= 2 ? 'text-[#34D399]' : 'text-rose-300'}`}>
+                    所持×{owned}（箱用+1含め必要{Math.max(2, owned)}個
+                    {owned >= 2 ? `・装備用${owned - 1}個` : '・同名がもう1つ必要'}）
+                  </p>
+                )}
+                <select
+                  value={entry ? getEquipmentSignature(entry) : ''}
+                  onChange={(e) => handleReplacePandoraSlot(slotIndex, e.target.value)}
+                  aria-label={`パンドラボックス枠${slotIndex + 1}の装備`}
+                  className="mt-2 w-full cursor-pointer rounded border border-white/15 bg-[#0E1319] px-1.5 py-1 text-[11px] text-[#E2E8F0]"
+                >
+                  <option value="">（解除／未登録）</option>
+                  {[...new Map(store.items.map((rec) => [getEquipmentSignature(rec), rec])).values()].map(
+                    (rec) => (
+                      <option key={rec.id} value={getEquipmentSignature(rec)}>
+                        {formatInventoryName(rec)} ×{ownedQuantityFor(rec)}
+                      </option>
+                    )
+                  )}
+                </select>
+              </div>
+            );
+          })}
+        </div>
+        {store.items.length === 0 && (
+          <p className="mt-2 text-[11px] text-[#64748B]">
+            先に所持装備を登録すると、ここからパンドラボックスへ入れられます。
+          </p>
+        )}
+      </section>
+
       {/* JSON Import/Export Drawer */}
       {showJsonPanel && (
         <section className="mb-5 rounded-xl border border-[#D99B26]/35 bg-[#151C25] p-4">
@@ -878,6 +1032,7 @@ export function InventoryView({ savedBuilds, savedParties }: InventoryViewProps)
             <div className="mt-4 space-y-2">
               {filteredItems.map((rec) => {
                 const item = itemMap[rec.itemId];
+                const isPandora = pandoraSignatures.has(getEquipmentSignature(rec));
                 return (
                   <div
                     key={rec.id}
@@ -902,7 +1057,13 @@ export function InventoryView({ savedBuilds, savedParties }: InventoryViewProps)
                           rec.superRareId ? 'text-[#FDE68A]' : 'text-[#F8FAFC]'
                         }`}
                       >
+                        {isPandora ? '†' : ''}
                         {formatInventoryName(rec)}
+                        {isPandora && (
+                          <span className="ml-2 text-[10px] font-semibold text-[#FDE68A]">
+                            †パンドラ登録中（箱用+1個必要）
+                          </span>
+                        )}
                       </p>
                     </div>
 
@@ -967,6 +1128,25 @@ export function InventoryView({ savedBuilds, savedParties }: InventoryViewProps)
                           <option key={pt.id} value={pt.id}>{pt.name}</option>
                         ))}
                       </select>
+
+                      {/* Pandora toggle */}
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePandora(rec)}
+                        aria-label={isPandora ? 'パンドラボックスから外す' : 'パンドラボックスに登録'}
+                        title={
+                          isPandora
+                            ? '†パンドラ登録中（押すと解除）'
+                            : 'パンドラボックスに登録（同名装備がもう1つ必要）'
+                        }
+                        className={`inline-flex h-7 cursor-pointer items-center justify-center rounded border px-1.5 text-xs font-semibold ${
+                          isPandora
+                            ? 'border-[#D99B26]/55 bg-[#D99B26]/15 text-[#FDE68A]'
+                            : 'border-white/10 text-[#64748B] hover:text-[#CBD5E1]'
+                        }`}
+                      >
+                        †
+                      </button>
 
                       {/* Lock toggle */}
                       <button

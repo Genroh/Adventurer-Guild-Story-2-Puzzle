@@ -38,6 +38,8 @@ import { playErrorSound, playSuperRareSound, playTitleSound, playUnequipSound } 
 interface PartyViewProps {
   parties: SavedParty[];
   savedBuilds: SavedBuild[];
+  /** パンドラボックス登録済みシグネチャ（完全一致装備は†表示・戦闘能力値1.5倍） */
+  pandoraSignatures: ReadonlySet<string>;
   currentDraft: ActiveDraft;
   onSaveParties: (parties: SavedParty[]) => void;
   onSaveBuilds: (builds: SavedBuild[]) => void;
@@ -296,6 +298,7 @@ const SKILL_AGGREGATE_ROWS: SkillAggregateRow[] = [
 export function PartyView({
   parties,
   savedBuilds,
+  pandoraSignatures,
   currentDraft,
   onSaveParties,
   onSaveBuilds,
@@ -346,12 +349,13 @@ export function PartyView({
               personality2Id: build.personality2Id ?? 'none',
               npcId: build.npcId ?? null,
               npcFormId: build.npcFormId ?? null,
+              pandoraSignatures,
             }
           )
         : null;
       return { index, buildId, build, analysis, missing: Boolean(buildId && !build) };
     });
-  }, [selectedParty, buildMap, itemMap]);
+  }, [selectedParty, buildMap, itemMap, pandoraSignatures]);
 
   const filledMembers = useMemo(() => members.filter((m) => m.build && m.analysis), [members]);
   const missingMembers = members.filter((m) => m.missing);
@@ -408,7 +412,7 @@ export function PartyView({
         };
         record.total += 1;
         const gemName = entry.gemModId ? itemMap[entry.gemModId]?.name ?? entry.gemModId : null;
-        const variant = `${getEntryDisplayName(entry, itemMap)}${gemName ? `（宝石改造: ${gemName}）` : ''}`;
+        const variant = `${getEntryDisplayName(entry, itemMap, pandoraSignatures)}${gemName ? `（宝石改造: ${gemName}）` : ''}`;
         const user = record.users.get(member.build.id) ?? { buildName: member.build.name, variants: [] };
         user.variants.push(variant);
         record.users.set(member.build.id, user);
@@ -418,7 +422,7 @@ export function PartyView({
     return [...byItem.values()]
       .filter((record) => record.users.size >= 2)
       .sort((a, b) => b.total - a.total || a.itemName.localeCompare(b.itemName, 'ja'));
-  }, [filledMembers, itemMap]);
+  }, [filledMembers, itemMap, pandoraSignatures]);
 
   const roleSummaries = useMemo(
     () =>
@@ -632,6 +636,7 @@ export function PartyView({
           itemMap,
           overrideIds,
           customIds,
+          pandoraSignatures,
         })
       );
       playTitleSound();

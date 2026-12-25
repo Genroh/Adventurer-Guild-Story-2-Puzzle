@@ -48,6 +48,7 @@ import {
   computeEntryStats,
   computeSlotBreakdown,
   getEntryDisplayName,
+  getEquipmentSignature,
 } from '../utils/calculator';
 import { useItemRegistry } from '../utils/itemRegistry';
 import {
@@ -104,6 +105,8 @@ interface BuilderViewProps {
   baseStats: VerifiedStats;
   equipped: EquippedEntry[];
   savedBuilds: SavedBuild[];
+  /** パンドラボックス登録済みシグネチャ（完全一致装備は†表示・戦闘能力値1.5倍） */
+  pandoraSignatures: ReadonlySet<string>;
   editingBuildId: string | null;
   onUpdateDraft: (patch: {
     npcId?: string | null;
@@ -172,6 +175,7 @@ export function BuilderView({
   baseStats,
   equipped,
   savedBuilds,
+  pandoraSignatures,
   editingBuildId,
   onUpdateDraft,
   onSaveBuilds,
@@ -251,9 +255,9 @@ export function BuilderView({
         equipped,
         itemMap,
         baseStats,
-        { sex, personality2Id, npcId, npcFormId }
+        { sex, personality2Id, npcId, npcFormId, pandoraSignatures }
       ),
-    [npcId, npcFormId, raceId, sex, personality2Id, mainClassId, subClassId, personalityId, level, slotOffset, equipped, itemMap, baseStats]
+    [npcId, npcFormId, raceId, sex, personality2Id, mainClassId, subClassId, personalityId, level, slotOffset, equipped, itemMap, baseStats, pandoraSignatures]
   );
 
   const maxSlots = analysis.slotBreakdown.total;
@@ -464,7 +468,9 @@ export function BuilderView({
         ? ['--- 固有装備（固定枠） ---', ...npcResolved.form.fixedItems.map((f) => `・${f.name}`)]
         : []),
       '--- 装備 ---',
-      ...equipped.map((e, i) => `${i + 1}. ${getEntryDisplayName(e, itemMap)}`),
+      ...equipped.map(
+        (e, i) => `${i + 1}. ${getEntryDisplayName(e, itemMap, pandoraSignatures)}`
+      ),
     ];
     const transferBuild: TransferBuildData = {
       name:
@@ -499,7 +505,7 @@ export function BuilderView({
         encodeCharacterText(
           [`編成名: ${transferBuild.name}`, ...lines],
           transferBuild,
-          { itemMap, overrideIds, customIds }
+          { itemMap, overrideIds, customIds, pandoraSignatures }
         )
       );
       playTitleSound();
@@ -1232,6 +1238,16 @@ export function BuilderView({
                     >
                       <p className="truncate text-xs font-medium text-[#F8FAFC] hover:text-[#E5AA38]">
                         {b.name}
+                        {(() => {
+                          const pandoraCount = b.equipped.filter((e) =>
+                            pandoraSignatures.has(getEquipmentSignature(e))
+                          ).length;
+                          return pandoraCount > 0 ? (
+                            <span className="ml-2 text-[10px] font-semibold text-[#FDE68A]">
+                              †パンドラ{pandoraCount}件
+                            </span>
+                          ) : null;
+                        })()}
                       </p>
                       <p className="text-[11px] text-[#94A3B8]">
                         {(() => {
@@ -1374,7 +1390,8 @@ export function BuilderView({
             {equipped.map((entry, idx) => {
               const item = itemMap[entry.itemId];
               if (!item) return null;
-              const entryStats = computeEntryStats(entry, itemMap);
+              const isPandora = pandoraSignatures.has(getEquipmentSignature(entry));
+              const entryStats = computeEntryStats(entry, itemMap, { pandora: isPandora });
               const statLine = formatStatBadges(entryStats);
               const slotOccs = analysis.entrySkillStatuses[entry.instanceId] ?? [];
               const disabledCount = slotOccs.filter((o) => o.isDuplicate).length;
@@ -1424,7 +1441,12 @@ export function BuilderView({
                           entry.superRareId ? 'text-[#FDE68A]' : 'text-[#F8FAFC]'
                         }`}
                       >
-                        {getEntryDisplayName(entry, itemMap)}
+                        {getEntryDisplayName(entry, itemMap, pandoraSignatures)}
+                        {isPandora && (
+                          <span className="ml-2 text-[10px] font-semibold text-[#FDE68A]">
+                            †パンドラ×1.5
+                          </span>
+                        )}
                         {isCustom && (
                           <span className="ml-2 text-[10px] font-semibold text-sky-300">追加</span>
                         )}

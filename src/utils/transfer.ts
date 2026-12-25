@@ -32,6 +32,7 @@ import {
   normalizeClassId,
 } from '../data/catalog';
 import { NPCS, resolveNpc } from '../data/npcs';
+import { getEquipmentSignature } from './calculator';
 import type {
   CharacterSex,
   EquipmentItem,
@@ -76,6 +77,11 @@ export interface TransferContext {
   itemMap: Record<string, EquipmentItem>;
   overrideIds: Set<string>;
   customIds: Set<string>;
+  /**
+   * パンドラボックス登録済みシグネチャ（要約テキストの†表示専用）。
+   * 全体設定のため転送コード自体には含めない。
+   */
+  pandoraSignatures?: ReadonlySet<string>;
 }
 
 export interface TransferParseResult {
@@ -194,7 +200,8 @@ export function buildHeadingLine(build: TransferBuildData): string {
 
 export function entryDisplayName(
   entry: TransferEquippedEntry,
-  itemMap: Record<string, EquipmentItem>
+  itemMap: Record<string, EquipmentItem>,
+  pandoraSignatures?: ReadonlySet<string>
 ): string {
   const item = itemMap[entry.itemId];
   if (!item) return `不明な装備（ID: ${entry.itemId}）`;
@@ -202,7 +209,8 @@ export function entryDisplayName(
   const sr = entry.superRareId ? SUPER_RARE_MAP[entry.superRareId] : null;
   const gem = entry.gemModId ? itemMap[entry.gemModId] : null;
   const gemSuffix = entry.gemModId ? ` [${gem?.name ?? entry.gemModId}改造]` : '';
-  return `${sr?.name ?? ''}${nt && nt.id !== 'none' ? nt.name : ''}${item.name}${gemSuffix}`;
+  const pandoraPrefix = pandoraSignatures?.has(getEquipmentSignature(entry)) ? '†' : '';
+  return `${pandoraPrefix}${sr?.name ?? ''}${nt && nt.id !== 'none' ? nt.name : ''}${item.name}${gemSuffix}`;
 }
 
 export function describeTransferBuild(build: TransferBuildData): string {
@@ -289,7 +297,7 @@ export function encodePartyText(
     }
     lines.push('--- 装備 ---');
     member.equipped.forEach((entry, i) => {
-      lines.push(`${i + 1}. ${entryDisplayName(entry, ctx.itemMap)}`);
+      lines.push(`${i + 1}. ${entryDisplayName(entry, ctx.itemMap, ctx.pandoraSignatures)}`);
     });
   });
   const payload: Record<string, unknown> = {
@@ -1099,7 +1107,8 @@ function parseLegacyBlock(
 
   equipLines.forEach((rawLine, index) => {
     const entryLabel = `${label} 装備${index + 1}「${rawLine}」`;
-    let text = rawLine;
+    // パンドラボックスの†（Wiki表記‡）は全体設定の表示印なので逆引き前に外す
+    let text = rawLine.replace(/^[†‡]/, '');
     let gemModId: string | null = null;
     const gemMatch = text.match(/ \[([^\]]+)改造\]$/);
     if (gemMatch?.[1]) {

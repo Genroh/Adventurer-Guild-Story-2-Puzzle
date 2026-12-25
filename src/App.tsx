@@ -24,7 +24,14 @@ import type {
   SavedParty,
   VerifiedStats,
 } from './types';
+import type { PandoraStore } from './types/pandora';
 import { ItemRegistryProvider } from './utils/itemRegistry';
+import {
+  emptyPandoraStore,
+  loadPandoraStore,
+  pandoraSignatureSet,
+  savePandoraStore,
+} from './utils/pandoraStorage';
 import {
   loadActiveDraft,
   loadItemRegistry,
@@ -58,6 +65,14 @@ export default function App() {
   const [view, setView] = useState<AppView>('builder');
   const [savedBuilds, setSavedBuilds] = useState<SavedBuild[]>(() => loadSavedBuilds());
   const [savedParties, setSavedParties] = useState<SavedParty[]>(() => loadSavedParties());
+  // パンドラボックスは全体設定として分離ストアに保存する（旧データに無ければ空）
+  const [pandoraStore, setPandoraStore] = useState<PandoraStore>(
+    () => loadPandoraStore() ?? emptyPandoraStore()
+  );
+  const pandoraSignatures = useMemo(
+    () => pandoraSignatureSet(pandoraStore),
+    [pandoraStore]
+  );
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('saved');
 
   // Read the stored draft / registry once on mount; later edits never get
@@ -174,6 +189,11 @@ export default function App() {
     setSaveStatus(saveSavedParties(parties) ? 'saved' : 'error');
   }
 
+  function handleSavePandora(store: PandoraStore) {
+    setPandoraStore(store);
+    setSaveStatus(savePandoraStore(store) ? 'saved' : 'error');
+  }
+
   function handleEditPartyMember(build: SavedBuild) {
     handleUpdateDraft({
       npcId: build.npcId ?? null,
@@ -238,6 +258,7 @@ export default function App() {
             baseStats={baseStats}
             equipped={equipped}
             savedBuilds={savedBuilds}
+            pandoraSignatures={pandoraSignatures}
             editingBuildId={editingBuildId}
             onUpdateDraft={handleUpdateDraft}
             onSaveBuilds={handleSaveBuilds}
@@ -248,6 +269,7 @@ export default function App() {
           <PartyView
             parties={savedParties}
             savedBuilds={savedBuilds}
+            pandoraSignatures={pandoraSignatures}
             currentDraft={currentDraft}
             onSaveParties={handleSaveParties}
             onSaveBuilds={handleSaveBuilds}
@@ -255,7 +277,14 @@ export default function App() {
           />
         )}
 
-        {view === 'inventory' && <InventoryView savedBuilds={savedBuilds} savedParties={savedParties} />}
+        {view === 'inventory' && (
+          <InventoryView
+            savedBuilds={savedBuilds}
+            savedParties={savedParties}
+            pandoraStore={pandoraStore}
+            onSavePandora={handleSavePandora}
+          />
+        )}
 
         {view === 'dungeon' && <DungeonView />}
 

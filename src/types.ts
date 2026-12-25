@@ -273,6 +273,7 @@ export interface SkillOccurrence {
 export type StatModifierKind =
   | 'equipMult'
   | 'itemMult'
+  | 'pandora'
   | 'flatSkill'
   | 'pctSkill'
   | 'convert'
@@ -308,7 +309,7 @@ export interface StatBreakdownEntry {
   statCoefficient?: number;
   /** 現職の職業係数（戦闘能力値のみ） */
   classCoefficient?: number;
-  /** Raw sum of equipped items (+ normal title + gem mod) before category/item multipliers */
+  /** Raw sum of equipped items (+ normal title + gem mod + pandora) before category/item multipliers */
   equipRaw: number;
   /** Total equipped contribution after [X倍]◯◯装備 and [X倍]アイテム◯◯ multipliers */
   equipTotal: number;

@@ -153,9 +153,24 @@ export function getCanonicalSkillKey(label: string): string {
     .replace(/\s+/g, '');
 }
 
+/**
+ * 装備の完全一致シグネチャ（装備ID・通常称号・超レア称号・宝石改造）。
+ * 所持資産の個数集計とパンドラボックスの一致判定で共通に使う。
+ * 宝石改造は現行データモデルでは宝石1個のため、ID一致が配置・順序の一致と同義。
+ */
+export function getEquipmentSignature(entry: {
+  itemId: string;
+  normalTitleId: string;
+  superRareId: string | null;
+  gemModId: string | null;
+}): string {
+  return `${entry.itemId}|${entry.normalTitleId}|${entry.superRareId ?? ''}|${entry.gemModId ?? ''}`;
+}
+
 export function getEntryDisplayName(
   entry: EquippedEntry,
-  itemMap: Record<string, EquipmentItem> = ITEM_MAP
+  itemMap: Record<string, EquipmentItem> = ITEM_MAP,
+  pandoraSignatures?: ReadonlySet<string>
 ): string {
   const item = itemMap[entry.itemId];
   const nt = NORMAL_TITLE_MAP[entry.normalTitleId];
@@ -165,7 +180,9 @@ export function getEntryDisplayName(
   const srPrefix = sr ? `${sr.name}` : '';
   const ntPrefix = nt && nt.id !== 'none' ? nt.name : '';
   const gemSuffix = gem ? ` [${gem.name}改造]` : '';
-  return `${srPrefix}${ntPrefix}${item.name}${gemSuffix}`;
+  // パンドラボックス登録と完全一致した装備はゲーム内表示どおり「†」を付ける
+  const pandoraPrefix = pandoraSignatures?.has(getEquipmentSignature(entry)) ? '†' : '';
+  return `${pandoraPrefix}${srPrefix}${ntPrefix}${item.name}${gemSuffix}`;
 }
 
 /**
@@ -304,18 +321,24 @@ export function computeSlotBreakdown(
 }
 
 /**
- * 装備1件の性能（通常称号・超レア称号・宝石改造込み）。
+ * 装備1件の性能（通常称号・超レア称号・宝石改造・パンドラボックス込み）。
  *
  * Wiki「称号付きアイテム」「ステータスについて」の例外をそのまま適用する:
  * - 基本能力値6種と必殺率は通常称号・超レア称号で変化しない
  * - 攻撃回数は小手だけ通常称号・超レア称号の影響を受ける
  * - 超レア称号は対象の戦闘能力値を2倍する（マイナス性能も2倍）
  * - マイナス性能の通常称号倍率は表示用の丸め値ではなくプラス倍率の逆数
+ * - パンドラボックス（options.pandora）は戦闘能力値を1.5倍する。
+ *   称号と違いマイナス補正・必殺率も1.5倍、攻撃回数は小手のみ、
+ *   基本能力値6種にはかからない。計算順は
+ *   (本体+改造) × 称号 × 超レア × パンドラ × 装備区分 × アイテム能力値 × ペナルティ
+ *   のうち、装備区分以降は呼び出し側（computeAllStats）で適用する。
  * 途中では丸めない。ゲーム内表示の整数化は最終値でのみ行う。
  */
 export function computeEntryStats(
   entry: EquippedEntry,
-  itemMap: Record<string, EquipmentItem> = ITEM_MAP
+  itemMap: Record<string, EquipmentItem> = ITEM_MAP,
+  options: { pandora?: boolean } = {}
 ): VerifiedStats {
   const item = itemMap[entry.itemId];
   const nt = NORMAL_TITLE_MAP[entry.normalTitleId] ?? NORMAL_TITLE_MAP.none ?? {
@@ -352,6 +375,13 @@ export function computeEntryStats(
       scaled *= combined >= 0 ? nt.plusMult : 1 / nt.plusMult;
       if (hasSuperRare) scaled *= 2;
     }
+    // パンドラボックス: 基本能力値6種以外（必殺率含む）を1.5倍。
+    // 攻撃回数は小手のみ。マイナス補正もそのまま1.5倍。
+    const pandoraApplies =
+      options.pandora &&
+      !BASE_STAT_KEYS.includes(k) &&
+      (k !== 'hits' || item.category === '小手');
+    if (pandoraApplies) scaled *= 1.5;
     out[k] = scaled;
   }
   return out;
@@ -855,7 +885,8 @@ function computeAllStats(
   activeSkills: SkillOccurrence[],
   baseStats: VerifiedStats | undefined,
   char: CharacterContext,
-  fixedItems: NpcFixedItem[] = []
+  fixedItems: NpcFixedItem[] = [],
+  pandoraSignatures: ReadonlySet<string> = new Set()
 ): {
   rawEquipStats: Required<VerifiedStats>;
   computedStats: Record<keyof VerifiedStats, StatBreakdownEntry>;
@@ -1196,18 +1227,21 @@ function computeAllStats(
   }
 
   // 3. 装備合計。アイテム能力値の式は装備品ごとに適用する:
-  //    (本体+宝石改造) × 通常称号 × 超レア2倍 × 装備区分倍率 × アイテム能力値倍率 × 同一アイテム多数装備ペナルティ
+  //    (本体+宝石改造) × 通常称号 × 超レア2倍 × パンドラ1.5倍 × 装備区分倍率 × アイテム能力値倍率 × 同一アイテム多数装備ペナルティ
   //    基本能力値はどの倍率も受けない。必殺率は装備区分倍率とペナルティを受けず、
   //    アイテム必殺率倍率はプラスなら×X・マイナスなら÷X（装備品ごとに判定）。
   //    攻撃回数は全倍率適用後に装備品ごとに整数化する。
+  //    固有NPCの固定装備はパンドラ対象外（登録できる根拠が無いため）。
   const equipTotal = makeEmptyStats();
   const equipMultUsedLabels = new Map<keyof VerifiedStats, Set<string>>();
   const itemMultUsedLabels = new Map<keyof VerifiedStats, Set<string>>();
   const penaltyUsedLabels = new Map<keyof VerifiedStats, Set<string>>();
+  const pandoraUsedLabels = new Map<keyof VerifiedStats, Set<string>>();
   for (const k of STAT_KEYS) {
     equipMultUsedLabels.set(k, new Set<string>());
     itemMultUsedLabels.set(k, new Set<string>());
     penaltyUsedLabels.set(k, new Set<string>());
+    pandoraUsedLabels.set(k, new Set<string>());
   }
   const itemCounts = new Map<string, number>();
   for (const entry of equipped) {
@@ -1224,7 +1258,8 @@ function computeAllStats(
   for (const entry of equipped) {
     const item = itemMap[entry.itemId];
     if (!item) continue;
-    const entryStats = computeEntryStats(entry, itemMap);
+    const isPandora = pandoraSignatures.has(getEquipmentSignature(entry));
+    const entryStats = computeEntryStats(entry, itemMap, { pandora: isPandora });
     const gem = entry.gemModId && !item.isGem ? itemMap[entry.gemModId] : null;
     const combinedAtk = (item.stats.atk ?? 0) + (computeGemModContribution(gem).atk ?? 0);
     if (combinedAtk !== 0) hasAtkVaryingItem = true;
@@ -1269,6 +1304,15 @@ function computeAllStats(
           penaltyUsedLabels
             .get(k)
             ?.add(`同一アイテム${count}個装備ペナルティ×${penalty}`);
+        }
+        if (
+          isPandora &&
+          !BASE_STAT_KEYS.includes(k) &&
+          (k !== 'hits' || item.category === '小手')
+        ) {
+          pandoraUsedLabels
+            .get(k)
+            ?.add(`†パンドラボックス×1.5（${getEntryDisplayName(entry, itemMap)}）`);
         }
       }
     }
@@ -1326,6 +1370,9 @@ function computeAllStats(
     }
     for (const lbl of penaltyUsedLabels.get(k) ?? []) {
       modifiersByStat[k].push({ kind: 'info', label: lbl });
+    }
+    for (const lbl of pandoraUsedLabels.get(k) ?? []) {
+      modifiersByStat[k].push({ kind: 'pandora', label: lbl, amount: 1.5 });
     }
   }
 
@@ -1698,6 +1745,12 @@ export interface AnalyzeOptions {
   /** 固有NPC ID（指定時は種族・性別・上限Lv・固有装備をNPC定義から解決する） */
   npcId?: string | null;
   npcFormId?: string | null;
+  /**
+   * パンドラボックス登録済み装備のシグネチャ集合（getEquipmentSignature）。
+   * 完全一致した通常装備の戦闘能力値が1.5倍になる。未指定・空なら従来計算と同一。
+   * 固有NPCの固定装備は対象外。
+   */
+  pandoraSignatures?: ReadonlySet<string>;
 }
 
 /** スキル値の取得（value未設定時はラベルの先頭数値から読む） */
@@ -2010,7 +2063,8 @@ export function analyzeLoadout(
       level: effectiveLevel,
       personality2Id: npcResolved ? 'none' : options.personality2Id ?? 'none',
     },
-    npcResolved ? npcResolved.form.fixedItems : []
+    npcResolved ? npcResolved.form.fixedItems : [],
+    options.pandoraSignatures ?? new Set()
   );
 
   if (npcResolved) {
