@@ -11,6 +11,7 @@ import { DungeonView } from './components/DungeonView';
 import { Header, type SaveStatus } from './components/Header';
 import { InventoryView } from './components/InventoryView';
 import { PartyView } from './components/PartyView';
+import { SchedulerView } from './components/SchedulerView';
 import { TitlesView } from './components/TitlesView';
 import { LOADOUT_TEMPLATES } from './data/catalog';
 import type {
@@ -257,6 +258,8 @@ export default function App() {
         {view === 'inventory' && <InventoryView savedBuilds={savedBuilds} />}
 
         {view === 'dungeon' && <DungeonView />}
+
+        {view === 'scheduler' && <SchedulerView />}
 
         {view === 'titles' && <TitlesView />}
 

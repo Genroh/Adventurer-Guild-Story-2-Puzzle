@@ -22,6 +22,7 @@ export function Header({ currentView, onNavigate, onResetDraft, saveStatus }: He
     { id: 'party', label: 'PT編成', shortLabel: 'PT' },
     { id: 'inventory', label: '所持資産', shortLabel: '資産' },
     { id: 'dungeon', label: 'ダンジョン', shortLabel: '迷宮' },
+    { id: 'scheduler', label: '周回日程', shortLabel: '周回' },
     { id: 'titles', label: '称号・超レア', shortLabel: '称号' },
     { id: 'catalog', label: '装備品一覧', shortLabel: '一覧' },
   ];
@@ -88,8 +89,8 @@ export function Header({ currentView, onNavigate, onResetDraft, saveStatus }: He
           </div>
         </div>
 
-        {/* Phone/tablet: all six tabs stay visible as a full-width second row. */}
-        <nav aria-label="主要画面" className="grid grid-cols-6 items-stretch gap-1 pb-2 md:hidden">
+        {/* Phone/tablet: all seven tabs stay visible as a full-width second row. */}
+        <nav aria-label="主要画面" className="grid grid-cols-7 items-stretch gap-0.5 pb-2 md:hidden">
           {navItems.map((item) => {
             const active = currentView === item.id;
             return (
@@ -98,7 +99,7 @@ export function Header({ currentView, onNavigate, onResetDraft, saveStatus }: He
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => onNavigate(item.id)}
-                className={`cursor-pointer whitespace-nowrap rounded-md border-b-2 px-1 py-2 text-[13px] font-medium transition-colors sm:text-sm ${
+                className={`cursor-pointer whitespace-nowrap rounded-md border-b-2 px-0.5 py-2 text-[11px] font-medium transition-colors sm:text-xs ${
                   active
                     ? 'border-[#D99B26] bg-[#D99B26]/10 text-[#F8FAFC]'
                     : 'border-transparent text-[#94A3B8]'
