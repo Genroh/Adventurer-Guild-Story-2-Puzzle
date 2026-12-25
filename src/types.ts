@@ -472,4 +472,4 @@ export interface LoadoutTemplate {
   equipped: Omit<EquippedEntry, 'instanceId'>[];
 }
 
-export type AppView = 'builder' | 'party' | 'inventory' | 'titles' | 'catalog';
+export type AppView = 'builder' | 'party' | 'inventory' | 'dungeon' | 'titles' | 'catalog';

@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BuilderView } from './components/BuilderView';
 import { CatalogView } from './components/CatalogView';
+import { DungeonView } from './components/DungeonView';
 import { Header, type SaveStatus } from './components/Header';
 import { InventoryView } from './components/InventoryView';
 import { PartyView } from './components/PartyView';
@@ -254,6 +255,8 @@ export default function App() {
         )}
 
         {view === 'inventory' && <InventoryView savedBuilds={savedBuilds} />}
+
+        {view === 'dungeon' && <DungeonView />}
 
         {view === 'titles' && <TitlesView />}
 
