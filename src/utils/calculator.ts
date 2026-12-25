@@ -555,6 +555,8 @@ interface ParsedConversion {
   target: CombatStatKey;
   factor: number;
   label: string;
+  /** 変換元をゲーム内表示の整数値で読む（攻防戦術。実機照合で小数部込みだと+1ずれた） */
+  srcTrunc?: boolean;
 }
 
 const CONVERSION_TARGET_ORDER: Record<CombatStatKey, number> = {
@@ -898,6 +900,7 @@ function computeAllStats(
   const additionalLabels: string[] = [];
   let shiftChange = false;
   let trapZero = false;
+  let grantedGekitou = false;
 
   const pushUniqueNote = (note: string) => {
     if (!unappliedStatNotes.includes(note)) unappliedStatNotes.push(note);
@@ -1099,6 +1102,41 @@ function computeAllStats(
       continue;
     }
 
+    // [X%]攻防戦術: 防御力のX%を攻撃力と命中精度へ加算する。
+    // 異なる%同士は合算する（実機照合2026-12-25: ロードレオン固有30% +
+    // 超レア「先を行く」20% = 防御力16,828の50% = 8,414が両方へ加算）。
+    const tacticsMatch = label.match(/^\[(\d+(?:\.\d+)?)%\]攻防戦術$/);
+    if (tacticsMatch) {
+      const pct = Number(tacticsMatch[1]);
+      if (Number.isFinite(pct) && pct > 0) {
+        conversions.push({ src: 'def', target: 'atk', factor: pct / 100, label, srcTrunc: true });
+        conversions.push({ src: 'def', target: 'hitPct', factor: pct / 100, label, srcTrunc: true });
+      }
+      continue;
+    }
+
+    // 固有装備・通常装備から付与される[剣士Lv70]激闘（伝説のエクスカリバー等）。
+    // 鎧×1.3の適用は職業スキルとの重ね掛け判定のため後段で行う。
+    if (label === '[剣士Lv70]激闘') {
+      grantedGekitou = true;
+      continue;
+    }
+
+    // [王道Lv200]騎士王（ロードレオン固有）: PT全体の最大HP1.2倍。
+    // 本人分は個人ステータスへ反映する（他メンバーへの波及は
+    // 人徳・栄華など既存のPT全体効果と同じく未反映）。
+    if (label === '[王道Lv200]騎士王') {
+      if (char.level >= 200) {
+        totalMult.hp *= 1.2;
+        modifiersByStat.hp.push({
+          kind: 'totalMult',
+          label: '[王道Lv200]騎士王（最大HP×1.2）',
+          amount: 1.2,
+        });
+      }
+      continue;
+    }
+
     const pctConvMatch = label.match(/^\[(\d+(?:\.\d+)?)%\]([^→]+)→(.+)$/);
     if (pctConvMatch) {
       const pct = Number(pctConvMatch[1]);
@@ -1143,6 +1181,14 @@ function computeAllStats(
   // 2. 職業スキル（現職・Lv到達分）
   const jobEffects = collectJobSkillEffects(char.mainCls, char.level);
   for (const em of jobEffects.equipMults) addEquipMult(em.target, em.factor, em.label);
+  // 装備から付与された激闘は鎧の戦闘能力値×1.3（形見の鎧の[1.3倍]鎧装備へ
+  // 重ね掛けする。実機照合2026-12-25で防御力・回避・魔攻・回復・魔防・罠が一致）。
+  // 現職が剣士で職業スキルとして発動している場合は同じスキルのため重ねない。
+  const jobGekitouActive = char.mainCls?.lineId === 'swordsman' && char.level >= 70;
+  if (grantedGekitou && char.level >= 70 && !jobGekitouActive) {
+    addEquipMult('鎧', 1.3, '[剣士Lv70]激闘（鎧×1.3）');
+    pushUniqueNote('激闘の攻撃ごとのダメージ増大（+5%）は戦闘中補正のため未反映');
+  }
   conversions.push(...jobEffects.conversions);
   for (const tm of jobEffects.totalMults) {
     totalMult[tm.key] *= tm.factor;
@@ -1453,8 +1499,9 @@ function computeAllStats(
     (a, b) => (CONVERSION_TARGET_ORDER[a.target] ?? 3) - (CONVERSION_TARGET_ORDER[b.target] ?? 3)
   );
   for (const conv of conversions) {
+    const srcRaw = Math.max(0, currentTotal(conv.src));
     const srcVal =
-      Math.max(0, currentTotal(conv.src)) +
+      (conv.srcTrunc ? truncStatValue(srcRaw) : srcRaw) +
       (conv.src2 ? Math.max(0, currentTotal(conv.src2)) : 0);
     const added = srcVal * conv.factor;
     convertBonus[conv.target] += added;
@@ -1975,6 +2022,11 @@ export function analyzeLoadout(
   // [暗黒卿Lv100]再び願う者（ファウスト固有）: 自身の獲得経験値3倍
   if (activeSkills.some((sk) => sk.label === '[暗黒卿Lv100]再び願う者')) {
     expMultFactor *= 3;
+  }
+  // [王道Lv100]先導者（ロードレオン固有）: PT全体の取得経験値1.2倍。
+  // 本人分は経験値倍率へ反映する（他メンバーへの波及は既存のPT全体効果と同じく未反映）。
+  if (activeSkills.some((sk) => sk.label === '[王道Lv100]先導者')) {
+    expMultFactor *= 1.2;
   }
   // 職業スキル由来のパーティ倍率（人徳/修行・栄華/搾取）は高い方のみ合流
   expMultFactor *= computed.jobExpPartyMult;

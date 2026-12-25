@@ -9,7 +9,8 @@ import type { SkillEntry, SkillGroup, SuperRareTitle } from '../types';
  * 既存24種の id は保存データ互換のため変更していない。
  * スキルラベルは Wiki 表記のまま保持し、group / value は装備データと同じ
  * 分類規則で導出する（重複無効化・集計・ステータス計算はラベルと group を使う）。
- * 戦闘行動・回復・吸収・攻防戦術など数値集計の対象外スキルも落とさず保持する。
+ * 戦闘行動・回復・吸収など数値集計の対象外スキルも落とさず保持する
+ * （攻防戦術は防御力の%を攻撃力・命中精度へ加算する変換として反映）。
  */
 function classifySkill(label: string): SkillEntry {
   const bracket = label.match(/^\[(?:x)?([+-]?\d+(?:\.\d+)?)(?:%|倍)?\]/);
