@@ -19,7 +19,8 @@ const SAVE_STATUS_LABEL: Record<SaveStatus, string> = {
 export function Header({ currentView, onNavigate, onResetDraft, saveStatus }: HeaderProps) {
   const navItems: { id: AppView; label: string; shortLabel: string }[] = [
     { id: 'builder', label: '装備パズル', shortLabel: '装備' },
-    { id: 'party', label: 'PT編成', shortLabel: 'PT編成' },
+    { id: 'party', label: 'PT編成', shortLabel: 'PT' },
+    { id: 'inventory', label: '所持資産', shortLabel: '資産' },
     { id: 'titles', label: '称号・超レア', shortLabel: '称号' },
     { id: 'catalog', label: '装備品一覧', shortLabel: '一覧' },
   ];
@@ -86,8 +87,8 @@ export function Header({ currentView, onNavigate, onResetDraft, saveStatus }: He
           </div>
         </div>
 
-        {/* Phone/tablet: all four tabs stay visible as a full-width second row. */}
-        <nav aria-label="主要画面" className="grid grid-cols-4 items-stretch gap-1 pb-2 md:hidden">
+        {/* Phone/tablet: all five tabs stay visible as a full-width second row. */}
+        <nav aria-label="主要画面" className="grid grid-cols-5 items-stretch gap-1 pb-2 md:hidden">
           {navItems.map((item) => {
             const active = currentView === item.id;
             return (

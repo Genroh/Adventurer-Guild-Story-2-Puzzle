@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BuilderView } from './components/BuilderView';
 import { CatalogView } from './components/CatalogView';
 import { Header, type SaveStatus } from './components/Header';
+import { InventoryView } from './components/InventoryView';
 import { PartyView } from './components/PartyView';
 import { TitlesView } from './components/TitlesView';
 import { LOADOUT_TEMPLATES } from './data/catalog';
@@ -251,6 +252,8 @@ export default function App() {
             onEditMember={handleEditPartyMember}
           />
         )}
+
+        {view === 'inventory' && <InventoryView savedBuilds={savedBuilds} />}
 
         {view === 'titles' && <TitlesView />}
 
