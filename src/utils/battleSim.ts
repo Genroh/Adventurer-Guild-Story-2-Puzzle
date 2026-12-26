@@ -25,8 +25,10 @@
  * （2026-12-26照合）。Wikiは二次情報で、実機と食い違う場合は実機優先。
  *
  * Wiki本文で確認できた仕様はそのまま実装し、画像式で本文未取得だった
- * 行動速度・命中率・物理/ブレスダメージ基本式・状態異常付与率は
- * 「近似」として実装し、UNIMPLEMENTED_NOTES / APPROXIMATION_NOTES で明示する。
+ * 物理/ブレスダメージ基本式・状態異常付与率は「近似」として実装し、
+ * UNIMPLEMENTED_NOTES / APPROXIMATION_NOTES で明示する。
+ * 行動速度・ブレス回避率は敵マスター照合で確定、命中・回避判定は
+ * Wiki画像式をユーザーが実機仕様として確認した確定式（差分型）。
  * 推測値を確定仕様として扱わないこと。
  */
 import { BABEL_ENEMY_MASTER, createBabelCatalogRecord } from '../data/babelCatalog';
@@ -35,7 +37,7 @@ import type { ActionRates, PuzzleAnalysis } from '../types';
 
 export const BATTLE_SIM_APPROXIMATIONS: string[] = [
   '行動速度は第5段で確定: 敏捷²×乱数B×速度補正スキル倍率（敵マスター254件の行動速度値範囲と全件一致で検証）。速度補正スキルの倍率合成（複数所持時の乗算）は近似',
-  '命中率の基本式（Wiki画像式・本文未取得）: 命中×乱数A/(命中×乱数A+回避×乱数A) を最低/最高命中率で制限して近似（乱数Aが命中精度・回避能力にかかる点はWiki本文どおり。コメント情報「命中＜回避×{(40+運)/100}×0.5×{1+HP残量割合}でほぼ回避」は対抗ロール型を示唆するが未確定のため採用せず、実機較正項目）。攻撃回数減衰・HP残量による回避低下・最低/最高命中率補正はWiki記載どおり（見切りマスター40%含む）',
+  '命中・回避判定は確定式: 命中率=命中精度×乱数A×攻撃回数補正−回避能力×乱数A×残りHP補正(0.5×(1+残りHP/最大HP))±限界値補正（Wiki画像式をユーザーが実機仕様として確認。差が大きいと上限/下限へ張り付くのが正しい処理）。最低/最高命中率補正（命中スキル・回避スキル・敏捷20超・見切り30%/マスター40%）もWiki記載どおり',
   '物理ダメージ基本式（Wiki画像式・本文未取得）: (攻撃力×乱数A−防御力×乱数A（必殺時は乱数幅から50%分を差し引くWiki本文式）+追加ダメージ)×攻撃威力×隊列補正×攻撃回数補正×物理耐性 で近似。余った防御力が追加ダメージも減らす現行仕様はWiki本文どおり',
   'ブレスダメージ基本式（Wiki画像式・本文未取得）: 敵は敵マスターのブレス威力、味方は本文の基本威力表（Lv別、Lv95超は外挿近似）×(体力/10)²×(1+ブレス威力%)で算出し、乱数B・HP割合・強烈なブレス1.8倍・ブレス耐性を適用。ブレス回避率は第5段で確定: (敏捷-20)×3%＋隠れ身30%（敵マスター254件と一致、隠れ身持ち2件も一致）。敵ブレスの乱数幅が異なる可能性（Wiki要検証）は未反映',
   '状態異常付与率（Wiki画像式・本文未取得）: 眠り攻撃10%×min(5,行動側Lv/標的側Lv)（Lv比上限5はWiki本文）/スリープクラウド50%（上限95%はWiki本文）/精神攻撃10%×Lv比（Lv差依存はWiki本文、比の形は近似）を基礎とし、耐性%と運補正[100-(運-10)×2]%（Wiki本文）で減衰する近似',
@@ -63,6 +65,7 @@ export const BATTLE_SIM_APPROXIMATIONS: string[] = [
 ];
 
 export const BATTLE_SIM_UNIMPLEMENTED: string[] = [
+  '神獣の加護（発動ターンは味方全体の最低回避率50%。スキルデータに無く発動条件未確認のため未実装）',
   '格闘戦（パリィ・大盾・かばう・食いしばりは第3段、加速は第4段で実装）',
   '魔造生物の核はハッピーラビット／オメガのみ対応（他核は未対応）。第4段で幸せのウサギ・隠れ身・加速・シフトアップ・毒の刃の戦闘中効果を反映',
   '破壊魔法の劣化係数（係数表が画像のため、マスターのファイヤーボール10%・マジックアロー5%のみ本文例から反映）',
@@ -1274,7 +1277,10 @@ function physicalAttack(
       (0.5 + 0.5 * (target.hp / target.maxHp));
     const hitEff =
       actor.hit * (1 + actor.buffZone / 100) * accelHitMult(actor) * hitDecay * (opts.hitMult ?? 1);
-    // 近似命中率 + 最低/最高命中率（Wiki補正）
+    // 命中・回避判定（Wiki画像式、ユーザー実機確認済みの確定式）:
+    // 命中率 = 命中精度×乱数A×攻撃回数補正 − 回避能力×乱数A×残りHP補正 ± 限界値補正
+    // 残りHP補正 = 0.5×(1+残りHP/最大HP) は evaEff に含む。差が大きいと
+    // 上限/下限へ張り付くのが正しい処理（単位換算は入れない）。
     let minHit = 5;
     if (hasSkill(actor, '命中スキル')) minHit *= 2;
     if (hasSkill(target, '回避スキル')) minHit *= 0.6;
@@ -1283,10 +1289,10 @@ function physicalAttack(
     if (hasSkill(target, '回避スキル')) minEva *= 0.6;
     if (target.base.agi > 20) minEva *= Math.pow(0.88, target.base.agi - 20);
     if (hasSkill(target, '見切り')) minEva = isMasterSkill(target, '見切り') ? 40 : 30;
-    // 命中精度・回避能力とも乱数Aで変動する（Wiki「運」本文）
+    // 神獣の加護（発動ターンは味方全体の最低回避率50%）はスキルデータに無く未実装
     const hitRoll = hitEff * randA(st.rng, actor.base.luk);
     const evaRoll = evaEff * randA(st.rng, target.base.luk);
-    const rawRate = hitRoll + evaRoll > 0 ? (hitRoll / (hitRoll + evaRoll)) * 100 : 50;
+    const rawRate = hitRoll - evaRoll;
     const rate = Math.min(100 - minEva, Math.max(minHit, rawRate));
     if (st.rng() * 100 >= rate) {
       result.evadedBy.add(target);
