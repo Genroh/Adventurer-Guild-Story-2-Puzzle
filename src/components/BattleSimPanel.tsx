@@ -65,8 +65,7 @@ export function BattleSimPanel({ allies, partyName, onActionRatesChange }: Battl
       </h2>
       <p className="mt-1 text-xs leading-relaxed text-slate-400">
         選択中PT「{partyName}」で伝説のバベルの塔の指定階層をモンテカルロ試行します。
-        Wiki「戦闘データ」準拠（精密化第5段＋確定式一式反映: 命中・物理/魔法/ブレスダメージ・眠り/混乱・破壊魔法劣化・光の斬撃/アンチ・ヒーリング・連続詠唱/剣と魔法・信仰・連携表復元・基本能力値ボーナス・呪文倍率ロール・必殺魔法・祝福/増幅・ブレス使用条件/パリィ発動条件・対象別ダメージログ・僧侶魔法バリア/救出条件）で、未確認の部分は近似です（下部の注記参照）。
-        保存データは変更しません。
+        Wiki「戦闘データ」準拠で確定式を反映済み。未確認の部分は近似です（下部の注記参照）。保存データは変更しません。
       </p>
 
       <div className="mt-4 flex flex-wrap items-end gap-3">
@@ -130,20 +129,20 @@ export function BattleSimPanel({ allies, partyName, onActionRatesChange }: Battl
               <thead>
                 <tr className="text-slate-500">
                   <th className="py-1 pr-2 font-medium">キャラ</th>
-                  <th className="py-1 pr-2 font-medium">ブレス</th>
+                  <th className="py-1 pr-2 font-medium">攻撃</th>
                   <th className="py-1 pr-2 font-medium">僧侶魔法</th>
                   <th className="py-1 pr-2 font-medium">魔法使い魔法</th>
-                  <th className="py-1 font-medium">攻撃</th>
+                  <th className="py-1 font-medium">ブレス</th>
                 </tr>
               </thead>
               <tbody>
                 {allies.map((ally, i) => {
                   const rates = normalizeActionRates(ally.actionRates);
                   const fields: { key: keyof ActionRates; value: number; min: number; max: number }[] = [
-                    { key: 'breathPct', value: rates.breathPct, min: 30, max: 70 },
+                    { key: 'attackPct', value: rates.attackPct, min: 0, max: 100 },
                     { key: 'priestPct', value: rates.priestPct, min: 0, max: 100 },
                     { key: 'magePct', value: rates.magePct, min: 0, max: 100 },
-                    { key: 'attackPct', value: rates.attackPct, min: 0, max: 100 },
+                    { key: 'breathPct', value: rates.breathPct, min: 30, max: 70 },
                   ];
                   return (
                     <tr key={`${ally.name}-${i}`} className="border-t border-white/5">
