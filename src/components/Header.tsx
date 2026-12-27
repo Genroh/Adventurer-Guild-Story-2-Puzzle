@@ -1,4 +1,3 @@
-import guildEmblem from '../assets/images/guild_emblem_1797712224744.jpg';
 import type { AppView } from '../types';
 
 export type SaveStatus = 'saved' | 'saving' | 'error';
@@ -36,13 +35,7 @@ export function Header({ currentView, onNavigate, onResetDraft, saveStatus }: He
             onClick={() => onNavigate('builder')}
             className="flex shrink-0 cursor-pointer items-center gap-2.5 whitespace-nowrap"
           >
-            <img
-              src={guildEmblem}
-              alt=""
-              width={36}
-              height={36}
-              className="h-9 w-9 rounded-md border border-[#D99B26]/35 object-cover"
-            />
+            <span aria-hidden="true" className="flex h-9 w-9 items-center justify-center rounded-md border border-[#D99B26]/35 text-sm font-bold text-[#D99B26]">冒</span>
             <span className="font-display text-lg font-semibold tracking-wide text-[#F1F5F9] transition-colors hover:text-[#E5AA38]">
               冒ギル2 装備パズル
             </span>

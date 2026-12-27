@@ -61,36 +61,6 @@ import { GemPickerModal } from './GemPickerModal';
 import { ItemEditorModal } from './ItemEditorModal';
 import { StatsSummaryCard } from './StatsSummaryCard';
 import { TransferImportModal, type CharacterImportTarget } from './TransferImportModal';
-import {
-  playEquipSound,
-  playErrorSound,
-  playSuperRareSound,
-  playTitleSound,
-  playUnequipSound,
-} from '../utils/sound';
-import guildHeroTable from '../assets/images/guild_hero_table_1797712222204.jpg';
-import portraitBlade from '../assets/images/portrait_blade_1797712222073.jpg';
-import portraitMage from '../assets/images/portrait_mage_1797712223452.jpg';
-import portraitRogue from '../assets/images/portrait_rogue_1797712225144.jpg';
-import portraitWarrior from '../assets/images/portrait_warrior_1797712221194.jpg';
-
-/** Portrait shown beside the character selectors, grouped by main class. */
-const CLASS_PORTRAITS: Record<string, string> = {
-  warrior: portraitWarrior,
-  swordsman: portraitWarrior,
-  monk: portraitWarrior,
-  lord: portraitWarrior,
-  mage: portraitMage,
-  priest: portraitMage,
-  sage: portraitMage,
-  thief: portraitRogue,
-  hunter: portraitRogue,
-  ninja: portraitRogue,
-  samurai: portraitBlade,
-  kensei: portraitBlade,
-  spellsword: portraitBlade,
-  royal: portraitWarrior,
-};
 
 interface BuilderViewProps {
   npcId: string | null;
@@ -304,7 +274,6 @@ export function BuilderView({
 
   function handleEquip(itemId: string) {
     if (equipped.length >= maxSlots) {
-      playErrorSound();
       setNotice(`装備枠上限（${maxSlots}枠）に達しています`);
       return;
     }
@@ -320,12 +289,10 @@ export function BuilderView({
         },
       ],
     });
-    playEquipSound();
   }
 
   function handleRemove(instanceId: string) {
     onUpdateDraft({ equipped: equipped.filter((e) => e.instanceId !== instanceId) });
-    playUnequipSound();
   }
 
   function handleMove(index: number, delta: -1 | 1) {
@@ -336,7 +303,6 @@ export function BuilderView({
     if (!moved) return;
     next.splice(target, 0, moved);
     onUpdateDraft({ equipped: next });
-    playTitleSound();
   }
 
   function handleApplyTemplate(tpl: LoadoutTemplate) {
@@ -358,7 +324,6 @@ export function BuilderView({
       equipped: tpl.equipped.map((e) => ({ ...e, instanceId: makeUid() })),
       editingBuildId: null,
     });
-    playSuperRareSound();
     setNotice(`「${tpl.name}」を読み込みました`);
   }
 
@@ -398,7 +363,6 @@ export function BuilderView({
       onUpdateDraft({ editingBuildId: record.id });
     }
     setBuildName(name);
-    playTitleSound();
     setNotice(
       updating
         ? `「${name}」を更新しました（PT編成にも反映されます）`
@@ -426,7 +390,6 @@ export function BuilderView({
       equipped: b.equipped.map((e) => ({ ...e, instanceId: makeUid() })),
       editingBuildId: b.id,
     });
-    playTitleSound();
     setNotice(`「${b.name}」を読み込みました`);
   }
 
@@ -446,7 +409,6 @@ export function BuilderView({
       level: Math.min(Math.max(level, 1), form.maxLv),
       editingBuildId: null,
     });
-    playSuperRareSound();
     setNotice(
       `固有NPC「${npc.name}」（${form.label}）に切り替えました。固有装備は固定枠で、通常装備は残り枠で編成できます`
     );
@@ -465,13 +427,11 @@ export function BuilderView({
       subClassId: form.subClassId,
       level: Math.min(Math.max(level, 1), form.maxLv),
     });
-    playTitleSound();
     setNotice(`形態を「${form.label}」に切り替えました`);
   }
 
   function handleSelectNormal() {
     onUpdateDraft({ npcId: null, npcFormId: null, editingBuildId: null });
-    playTitleSound();
     setNotice('通常キャラに戻しました（種族・職業・装備はそのままです）');
   }
 
@@ -547,14 +507,12 @@ export function BuilderView({
           { itemMap, overrideIds, customIds, pandoraSignatures }
         )
       );
-      playTitleSound();
       setNotice(
         missingCount > 0
           ? `編成テキストをコピーしました（欠落装備${missingCount}件は定義が無いため、取り込み先ではエラーになります）`
           : '編成テキストをコピーしました（末尾の取り込み用コードで復元できます）'
       );
     } catch {
-      playErrorSound();
       setNotice('コピーに失敗しました');
     }
   }
@@ -589,7 +547,6 @@ export function BuilderView({
         updatedAt: Date.now(),
       };
       onSaveBuilds([record, ...savedBuilds]);
-      playSuperRareSound();
       setNotice(`「${build.name}」を新規保存ビルドとして取り込みました`);
       return;
     }
@@ -613,22 +570,13 @@ export function BuilderView({
       editingBuildId: null,
     });
     setBuildName(build.name);
-    playSuperRareSound();
     setNotice(`「${build.name}」を編集中ドラフトへ取り込みました`);
   }
 
   return (
     <main className="animate-panel-enter mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
       <div className="relative mb-6 overflow-hidden rounded-xl border border-white/10">
-        <img
-          src={guildHeroTable}
-          alt="ランタンの灯るギルドの卓。装備の図面と台帳が広げられている"
-          width={1280}
-          height={714}
-          loading="lazy"
-          decoding="async"
-          className="h-28 w-full object-cover object-[50%_62%] sm:h-40"
-        />
+        <div aria-hidden="true" className="h-28 w-full bg-gradient-to-br from-[#1B2836] via-[#121B26] to-[#0E1319] sm:h-40" />
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0E1319]/85 via-transparent to-transparent"
@@ -670,7 +618,6 @@ export function BuilderView({
               type="button"
               onClick={() => {
                 onUpdateDraft({ equipped: [] });
-                playUnequipSound();
               }}
               className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-white/15 bg-[#1B2430] px-3 py-1.5 text-xs text-[#CBD5E1] hover:text-[#F8FAFC]"
             >
@@ -758,15 +705,6 @@ export function BuilderView({
 
         {/* Character Selectors */}
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
-          <img
-            src={CLASS_PORTRAITS[mainClassId.replace(/_master$/, '')] ?? portraitWarrior}
-            alt=""
-            width={56}
-            height={56}
-            loading="lazy"
-            decoding="async"
-            className="h-14 w-14 shrink-0 rounded-lg border border-[#D99B26]/35 object-cover"
-          />
           <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
             <span>種族</span>
             <select
@@ -1430,7 +1368,6 @@ export function BuilderView({
                       onClick={() => {
                         onSaveBuilds(savedBuilds.filter((x) => x.id !== b.id));
                         if (b.id === editingBuildId) onUpdateDraft({ editingBuildId: null });
-                        playUnequipSound();
                       }}
                       aria-label={`${b.name}を削除`}
                       className="cursor-pointer p-1 text-[#64748B] hover:text-rose-400"
@@ -1732,7 +1669,6 @@ export function BuilderView({
                                 : x
                             ),
                           });
-                          playTitleSound();
                         }}
                         className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2 py-1 text-xs text-[#F1F5F9]"
                       >
@@ -1755,8 +1691,6 @@ export function BuilderView({
                               x.instanceId === entry.instanceId ? { ...x, superRareId: val } : x
                             ),
                           });
-                          if (val) playSuperRareSound();
-                          else playUnequipSound();
                         }}
                         aria-label="超レア称号（図鑑番号順）"
                         className="max-w-[210px] cursor-pointer rounded border border-[#D99B26]/40 bg-[#0E1319] px-2 py-1 text-xs text-[#FDE68A]"
@@ -1912,8 +1846,6 @@ export function BuilderView({
               x.instanceId === gemPickerEntry.instanceId ? { ...x, gemModId: gemId } : x
             ),
           });
-          if (gemId) playTitleSound();
-          else playUnequipSound();
         }}
         onClose={() => setGemPickerEntryId(null)}
       />
@@ -1942,15 +1874,12 @@ export function BuilderView({
                   },
                 ],
               });
-              playEquipSound();
               setNotice(`「${created.name}」を追加して装備しました`);
             } else {
-              playTitleSound();
               setNotice(`「${created.name}」を追加しました（枠上限のため未装備）`);
             }
           } else {
             saveOverride(payload as EquipmentItem);
-            playTitleSound();
             setNotice(`「${payload.name}」を修正し、合計値を再計算しました`);
           }
         }}

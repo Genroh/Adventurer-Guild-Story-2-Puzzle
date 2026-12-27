@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ITEM_CATEGORIES, VERIFIED_STAT_LABELS } from '../data/catalog';
 import type { EquipmentItem, ItemCategory, VerifiedStats } from '../types';
 import { useItemRegistry } from '../utils/itemRegistry';
-import { playTitleSound } from '../utils/sound';
 import { ItemEditorModal } from './ItemEditorModal';
 
 type StatusFilter = 'all' | 'review' | 'edited';
@@ -95,7 +94,6 @@ export function CatalogView() {
     a.download = `bokugiru2_items_custom_${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    playTitleSound();
     setNotice(`修正 ${overrideCount}件・追加 ${customCount}件 をJSONで書き出しました。`);
   }
 
@@ -107,7 +105,6 @@ export function CatalogView() {
     reader.onload = () => {
       const result = importRegistryJson(String(reader.result ?? ''));
       setNotice(result.message);
-      if (result.ok) playTitleSound();
     };
     reader.readAsText(file);
   }
@@ -345,11 +342,9 @@ export function CatalogView() {
         onSave={(payload, isNew) => {
           if (isNew) {
             const created = addCustomItem(payload as Omit<EquipmentItem, 'id'>);
-            playTitleSound();
             setNotice(`新しい装備「${created.name}」を追加しました。`);
           } else {
             saveOverride(payload as EquipmentItem);
-            playTitleSound();
             setNotice(`「${payload.name}」の変更を保存し、編成計算へ反映しました。`);
           }
         }}

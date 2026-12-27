@@ -40,7 +40,6 @@ import { TransferImportModal } from './TransferImportModal';
 import { BattleSimPanel } from './BattleSimPanel';
 import type { BattleAllyInput } from '../utils/battleSim';
 import { PARTY_SIZE, type ActiveDraft } from '../utils/storage';
-import { playErrorSound, playSuperRareSound, playTitleSound, playUnequipSound } from '../utils/sound';
 
 interface PartyViewProps {
   parties: SavedParty[];
@@ -479,7 +478,6 @@ export function PartyView({
     };
     onSaveParties([...parties, party]);
     setSelectedPartyId(party.id);
-    playSuperRareSound();
     setNotice(`「${party.name}」を作成しました`);
     return party;
   }
@@ -497,7 +495,6 @@ export function PartyView({
     next.splice(index + 1, 0, copy);
     onSaveParties(next);
     setSelectedPartyId(copy.id);
-    playTitleSound();
     setNotice(`「${party.name}」を複製しました`);
   }
 
@@ -506,7 +503,6 @@ export function PartyView({
     onSaveParties(next);
     setConfirmDeletePartyId(null);
     setSelectedPartyId(next[0]?.id ?? null);
-    playUnequipSound();
     setNotice(`「${party.name}」を削除しました（保存済みビルドは残ります）`);
   }
 
@@ -518,7 +514,6 @@ export function PartyView({
     if (!moved) return;
     next.splice(target, 0, moved);
     onSaveParties(next);
-    playTitleSound();
   }
 
   function setMember(slotIndex: number, buildId: string | null) {
@@ -527,7 +522,6 @@ export function PartyView({
       buildId &&
       selectedParty.memberBuildIds.some((id, index) => id === buildId && index !== slotIndex)
     ) {
-      playErrorSound();
       setNotice('同じ保存済みビルドは同一PTへ重複追加できません');
       return;
     }
@@ -538,7 +532,6 @@ export function PartyView({
           member.index !== slotIndex && member.build?.npcId === candidate.npcId
       );
       if (conflict) {
-        playErrorSound();
         setNotice(
           `固有NPC「${resolveNpc(candidate.npcId, candidate.npcFormId)?.npc.name ?? candidate.npcId}」は同一PTへ重複追加できません`
         );
@@ -548,8 +541,6 @@ export function PartyView({
     const memberBuildIds = [...selectedParty.memberBuildIds];
     memberBuildIds[slotIndex] = buildId;
     updateParty(selectedParty.id, { memberBuildIds });
-    if (buildId) playTitleSound();
-    else playUnequipSound();
   }
 
   function swapMembers(slotIndex: number, delta: -1 | 1) {
@@ -561,7 +552,6 @@ export function PartyView({
     memberBuildIds[slotIndex] = memberBuildIds[target] ?? null;
     memberBuildIds[target] = current;
     updateParty(selectedParty.id, { memberBuildIds });
-    playTitleSound();
   }
 
   function createBuildFromCurrentDraft(): SavedBuild {
@@ -611,7 +601,6 @@ export function PartyView({
         (member) => member.index !== slotIndex && member.build?.npcId === currentDraft.npcId
       )
     ) {
-      playErrorSound();
       setNotice(
         `固有NPC「${resolveNpc(currentDraft.npcId, currentDraft.npcFormId)?.npc.name ?? currentDraft.npcId}」はこのPTに既に編成されています`
       );
@@ -621,7 +610,6 @@ export function PartyView({
     const memberBuildIds = [...selectedParty.memberBuildIds];
     memberBuildIds[slotIndex] = build.id;
     updateParty(selectedParty.id, { memberBuildIds });
-    playSuperRareSound();
     setNotice(`現在の編成を「${build.name}」として保存し、メンバー${slotIndex + 1}へ追加しました`);
   }
 
@@ -634,7 +622,6 @@ export function PartyView({
     }
     const slotIndex = selectedParty.memberBuildIds.findIndex((id) => !id);
     if (slotIndex < 0) {
-      playErrorSound();
       setNotice('PTは6枠すべて埋まっています');
       return;
     }
@@ -656,14 +643,12 @@ export function PartyView({
           pandoraSignatures,
         })
       );
-      playTitleSound();
       setNotice(
         missingMembers.length > 0
           ? `PT「${selectedParty.name}」のテキストをコピーしました（欠落${missingMembers.length}枠は空枠として出力されます）`
           : `PT「${selectedParty.name}」のテキストをコピーしました（末尾の取り込み用コードで復元できます）`
       );
     } catch {
-      playErrorSound();
       setNotice('コピーに失敗しました');
     }
   }
@@ -712,7 +697,6 @@ export function PartyView({
     onSaveBuilds([...newBuilds, ...savedBuilds]);
     onSaveParties([...parties, party]);
     setSelectedPartyId(party.id);
-    playSuperRareSound();
     setNotice(
       `PT「${party.name}」を取り込みました（新規ビルド${newBuilds.length}件を追加。既存のPT・ビルドは変更していません）`
     );

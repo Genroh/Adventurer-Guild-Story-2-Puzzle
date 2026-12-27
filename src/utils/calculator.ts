@@ -1831,11 +1831,11 @@ function skillNumericValue(occ: SkillOccurrence): number | undefined {
   return Number.isFinite(v) ? v : undefined;
 }
 
-/** 威力・付与系の加算%（[+N%]はN、[X倍]/[X]は(X-1)×100。例: [10.0]称号付与は+900%） */
+/** 威力・付与系の加算%（[±N%]は符号込みでN、[X倍]/[X]は(X-1)×100。例: [10.0]称号付与は+900%） */
 function skillAmpPct(occ: SkillOccurrence): number {
   const v = skillNumericValue(occ);
   if (v === undefined) return 0;
-  if (/^\[\+\d/.test(occ.label)) return v;
+  if (/^\[[+-]?\d+(?:\.\d+)?%\]/.test(occ.label)) return v;
   return Number(((v - 1) * 100).toFixed(1));
 }
 
