@@ -335,7 +335,7 @@ export default function App() {
 
         {view === 'catalog' && <CatalogView />}
 
-        <footer className="mt-16 border-t border-white/10 px-4 py-6 text-center text-xs text-[#64748B]">
+        <footer className="mt-4 border-t border-white/10 px-4 py-3 text-center text-[11px] leading-relaxed text-[#64748B]">
           冒険者ギルド物語2 装備パズル — 編成・保存ビルド・PT編成・装備編集データはこのブラウザのlocalStorageに自動保存されます。暫定値・未収録装備は各画面の「編集」「追加」から修正できます。
         </footer>
       </div>

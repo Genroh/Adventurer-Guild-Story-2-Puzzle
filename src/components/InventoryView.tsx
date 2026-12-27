@@ -23,8 +23,8 @@ import {
   RACE_MAP,
   RACES,
   SUPER_RARE_MAP,
-  SUPER_RARE_TITLES,
 } from '../data/catalog';
+import { SuperRarePicker } from './SuperRarePicker';
 import { createInventorySampleStore } from '../data/inventoryMock';
 import { resolveCore } from '../data/cores';
 import { NPC_MAP } from '../data/npcs';
@@ -971,21 +971,15 @@ export function InventoryView({
                     </select>
                   </label>
 
-                  <label className="flex flex-col gap-1 text-[11px] text-[#94A3B8]">
+                  <div className="flex flex-col gap-1 text-[11px] text-[#94A3B8]">
                     <span>超レア称号</span>
-                    <select
-                      value={newSrId}
-                      onChange={(e) => setNewSrId(e.target.value)}
-                      className="rounded border border-white/15 bg-[#0E1319] px-2 py-1.5 text-xs text-[#FDE68A]"
-                    >
-                      <option value="">なし</option>
-                      {SUPER_RARE_TITLES.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.no}. {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                    <SuperRarePicker
+                      variant="field"
+                      value={newSrId || null}
+                      onChange={(nextId) => setNewSrId(nextId ?? '')}
+                      ariaLabel="超レア称号を選択"
+                    />
+                  </div>
 
                   <label className="flex flex-col gap-1 text-[11px] text-[#94A3B8]">
                     <span>宝石改造</span>

@@ -26,7 +26,6 @@ import {
   PERSONALITY_MAP,
   RACES,
   RACE_MAP,
-  SUPER_RARE_TITLES,
   VERIFIED_STAT_LABELS,
   effectiveMainClassId,
   isMasterPair,
@@ -60,6 +59,7 @@ import {
 import { GemPickerModal } from './GemPickerModal';
 import { ItemEditorModal } from './ItemEditorModal';
 import { StatsSummaryCard } from './StatsSummaryCard';
+import { SuperRarePicker } from './SuperRarePicker';
 import { TransferImportModal, type CharacterImportTarget } from './TransferImportModal';
 
 interface BuilderViewProps {
@@ -574,7 +574,7 @@ export function BuilderView({
   }
 
   return (
-    <main className="animate-panel-enter mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+    <main className="animate-panel-enter mx-auto max-w-[1440px] px-4 pt-5 pb-3 sm:px-6 lg:px-8">
       <div className="relative mb-6 overflow-hidden rounded-xl border border-white/10">
         <div aria-hidden="true" className="h-28 w-full bg-gradient-to-br from-[#1B2836] via-[#121B26] to-[#0E1319] sm:h-40" />
         <div
@@ -776,25 +776,15 @@ export function BuilderView({
                       ))}
                     </select>
                   </label>
-                  <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
+                  <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
                     <span>核の超レア</span>
-                    <select
-                      value={coreSuperRareId ?? ''}
-                      aria-label="核の超レア称号を選択"
+                    <SuperRarePicker
+                      value={coreSuperRareId ?? null}
+                      onChange={(nextId) => onUpdateDraft({ coreSuperRareId: nextId })}
+                      ariaLabel="核の超レア称号を選択"
                       title="超レアはスキル追加＋宝石改造2倍"
-                      onChange={(e) =>
-                        onUpdateDraft({ coreSuperRareId: e.target.value || null })
-                      }
-                      className="cursor-pointer rounded border border-white/15 bg-[#0E1319] px-2.5 py-1.5 text-xs text-[#F1F5F9]"
-                    >
-                      <option value="">なし</option>
-                      {SUPER_RARE_TITLES.map((title) => (
-                        <option key={title.id} value={title.id}>
-                          No.{title.no} {title.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                    />
+                  </div>
                   <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
                     <span>核の宝石改造</span>
                     <select
@@ -1063,7 +1053,7 @@ export function BuilderView({
       {/* 3-Column Workbench */}
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[350px_minmax(0,1fr)_370px]">
         {/* Left Column: Calculated Stats, Aggregated Skill Math & Duplicate Checker */}
-        <aside className="space-y-5 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:pr-1">
+        <aside className="space-y-5 lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-5rem)] lg:overflow-y-auto lg:pr-1">
           <StatsSummaryCard
             character={analysis.character}
             computedStats={analysis.computedStats}
@@ -1382,7 +1372,7 @@ export function BuilderView({
         </aside>
 
         {/* Center Column: Equipped Slots */}
-        <section className="flex flex-col rounded-xl border border-white/10 bg-[#151C25] p-5 lg:sticky lg:top-20 lg:h-[calc(100dvh-6rem)]">
+        <section className="flex flex-col rounded-xl border border-white/10 bg-[#151C25] p-4 sm:p-5 lg:sticky lg:top-[4.5rem] lg:h-[calc(100dvh-5rem)]">
           <div className="mb-4 flex shrink-0 items-baseline justify-between border-b border-white/10 pb-3">
             <div>
               <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
@@ -1680,29 +1670,20 @@ export function BuilderView({
                       </select>
                     </label>
 
-                    <label className="flex items-center gap-1.5 text-[#D99B26]">
+                    <div className="flex items-center gap-1.5 text-[#D99B26]">
                       <span>超レア</span>
-                      <select
-                        value={entry.superRareId ?? ''}
-                        onChange={(e) => {
-                          const val = e.target.value === '' ? null : e.target.value;
+                      <SuperRarePicker
+                        value={entry.superRareId ?? null}
+                        onChange={(val) => {
                           onUpdateDraft({
                             equipped: equipped.map((x) =>
                               x.instanceId === entry.instanceId ? { ...x, superRareId: val } : x
                             ),
                           });
                         }}
-                        aria-label="超レア称号（図鑑番号順）"
-                        className="max-w-[210px] cursor-pointer rounded border border-[#D99B26]/40 bg-[#0E1319] px-2 py-1 text-xs text-[#FDE68A]"
-                      >
-                        <option value="">なし</option>
-                        {SUPER_RARE_TITLES.map((sr) => (
-                          <option key={sr.id} value={sr.id}>
-                            No.{sr.no} {sr.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                        ariaLabel="超レア称号（図鑑番号順）"
+                      />
+                    </div>
 
                     {!item.isGem && (
                       <div className="flex items-center gap-1.5 text-[#94A3B8]">
@@ -1742,8 +1723,8 @@ export function BuilderView({
         </section>
 
         {/* Right Column: Verified Equipment Catalog Picker */}
-        <section className="flex flex-col rounded-xl border border-white/10 bg-[#151C25] p-5 lg:sticky lg:top-20 lg:h-[calc(100dvh-6rem)]">
-          <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
+        <section className="flex max-h-[75dvh] flex-col rounded-xl border border-white/10 bg-[#151C25] p-4 sm:p-5 lg:sticky lg:top-[4.5rem] lg:h-[calc(100dvh-5rem)] lg:max-h-none">
+          <div className="mb-2.5 flex shrink-0 items-center justify-between gap-2">
             <h2 className="font-display text-lg font-semibold text-[#F8FAFC]">
               装備品を追加
             </h2>
@@ -1757,7 +1738,7 @@ export function BuilderView({
             </button>
           </div>
 
-          <label className="relative mb-2.5 flex shrink-0 items-center">
+          <label className="relative mb-2 flex shrink-0 items-center">
             <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-[#64748B]" />
             <input
               type="text"
@@ -1768,7 +1749,7 @@ export function BuilderView({
             />
           </label>
 
-          <div className="mb-3 flex shrink-0 flex-wrap gap-1.5 pb-1.5">
+          <div className="mb-2 flex shrink-0 flex-wrap gap-1 pb-1">
             {(['すべて', ...ITEM_CATEGORIES] as const).map((cat) => (
               <button
                 key={cat}
