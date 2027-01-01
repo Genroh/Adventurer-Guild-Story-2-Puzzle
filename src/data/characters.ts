@@ -460,7 +460,59 @@ const RACE_SEEDS: RaceSeed[] = [
   },
 ];
 
-export const RACES: RaceDef[] = RACE_SEEDS.map((r) => ({ ...r }));
+/**
+ * 種族スキル（Wiki「種族データ」2026-12-28照合）。
+ * 戦闘シミュレーターで処理済みのものだけを付与する。効果が未確認・
+ * 未実装のもの（学習能力・君臨・応援・集中詠唱・祈り・体当たり・
+ * 反射回復・魔力分解・弱者狙い・先手必勝・飛翔・精神感応・完成体・
+ * 突然変異・到達者）は付与しない（推測で確定させない）。
+ */
+const RACE_SKILL_SEEDS: Record<string, { level: number; label: string }[]> = {
+  human: [{ level: 150, label: '[人間Lv150]ゾーン' }],
+  pygmy: [{ level: 50, label: '[小人Lv50]隠れ身' }],
+  gnome: [{ level: 99, label: '[信者Lv99]祈り' }],
+  dwarf: [{ level: 50, label: '[地族Lv50]反骨精神' }],
+  darkelf: [
+    { level: 50, label: '[黒精Lv50]殺意' },
+    { level: 99, label: '[黒精Lv99]群れ追う者' },
+  ],
+  vampire: [
+    { level: 50, label: '[魔族Lv50]魔法反撃' },
+    { level: 99, label: '[魔族Lv99]覚醒' },
+  ],
+  elf: [{ level: 99, label: '[妖精Lv99]即時キュア' }],
+  psychic: [{ level: 99, label: '[術者Lv99]必殺魔法' }],
+  dragonnewt: [
+    { level: 50, label: '[竜族Lv50]ブレス反撃' },
+    { level: 99, label: '[竜族Lv99]先制ブレス' },
+  ],
+  amazoness: [
+    { level: 50, label: '[女傑Lv50]勇猛果敢' },
+    { level: 99, label: '[女傑Lv99]激昂' },
+  ],
+  undeadman: [
+    { level: 50, label: '[不死Lv50]即時蘇生' },
+    { level: 99, label: '[不死Lv99]デスマーチ' },
+  ],
+  giant: [
+    { level: 50, label: '[巨人Lv50]かばう' },
+    { level: 99, label: '[巨人Lv99]タフネス' },
+  ],
+  tengu: [{ level: 99, label: '[天妖Lv99]疾風迅雷' }],
+  oni: [
+    { level: 50, label: '[鬼神Lv50]闘争心' },
+    { level: 99, label: '[鬼神Lv99]怒り' },
+  ],
+  cyborg: [
+    { level: 50, label: '[機械Lv50]加速' },
+    { level: 99, label: '[機械Lv99]シフトアップ' },
+  ],
+};
+
+export const RACES: RaceDef[] = RACE_SEEDS.map((r) => ({
+  ...r,
+  raceSkills: RACE_SKILL_SEEDS[r.id] ?? [],
+}));
 
 // ---------------------------------------------------------------------------
 // 職業（14系統 × 通常／マスター）

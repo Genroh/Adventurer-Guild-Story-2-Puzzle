@@ -43,6 +43,7 @@
  * 推測値を確定仕様として扱わないこと。
  */
 import { BABEL_ENEMY_MASTER, createBabelCatalogRecord } from '../data/babelCatalog';
+import { RACES } from '../data/characters';
 import type { EnemyMasterRecord } from '../types/dungeon';
 import type { ActionRates, PuzzleAnalysis } from '../types';
 
@@ -50,23 +51,28 @@ export const BATTLE_SIM_APPROXIMATIONS: string[] = [
   '敵の行動率は敵マスターに無いため推定（ブレス50%・僧侶100%・魔法50%・攻撃100%）',
   '呪文倍率ロールの分布形は対数一様（上限^乱数）で近似',
   'ブレス基本威力のLv95超は二次近似外挿（敵ブレスの乱数幅差は未反映）',
-  '通常キャラの種族Lv50/99スキル（反骨精神・かばう・即時キュア等）は未反映',
+  '種族スキルのうち効果未確認・未実装分（学習能力・君臨・応援・集中詠唱・体当たり・反射回復・魔力分解・弱者狙い・先手必勝・飛翔等）は未反映',
   '発動率上昇スキル（到達者・継承者・超越者・森の民）は未反映（ウサギは生存者数で近似）',
-  '敵の種族特効は味方の分類データが無いため未適用（複数特効は乗算で近似）',
+  '種族特効は物理攻撃と光の斬撃に適用（味方分類は種族データから導出。複数特効は乗算で近似）',
   '必殺魔法の魔法防御無視は物理必殺と同型の近似（防御乱数−0.5）',
-  '祝福の回復魔法への適用は未反映。増幅系は発動ターン開始時の生存時のみ発動',
+  '呪文回数回復（祈り・魔力吸収・吸精）はWiki準拠。祈りの複数所持時の重複判定、魔力吸収・吸精の割り込み物理での発動は未確認のため、それぞれ所持者ごと・物理行動ごとに判定する近似。魔力吸収マスターの眠り付与は基本式＋眠り耐性・結界1/3で近似',
+  '増幅系は発動後に所持者が倒れても消えない永続バフ（Wiki）。発動ターン開始時の生存時のみ発動する点は未確認。祝福等の発動者は同倍率時に敏捷が最も低い所持者で近似（46F実機でシードラゴンAが発動したことに合わせた解釈、未確認）',
   '眠りの上限補正・Lv比上限・被弾起床率は未確認。結界の混乱軽減は未適用',
-  '結界Lv◯は「◯ターン目に◯枚」と解釈（発動ターン・枚数の詳細未確認）',
+  '結界は1行動につき各種1回だけ消費し、その行動の全ヒット・全対象に1/3軽減が効く（Wiki「その攻撃で受けるダメージを1/3」＋実機知見）。結界Lv◯・フィールド系はWiki準拠（◯ターン目に◯枚／1ターン目に10枚、残り回数が多い場合は発動しない上書き）。多重防御結界の多重分は未反映',
+  'シールドバリア・マジックバリアは回数制限なし・戦闘中永続（Wiki防御系スキル・戦闘データ）。敵の必殺率・必殺威力は敵マスターの伝説列どおりで、必殺時は見出しに（必殺）と表示',
+  '鉄壁・保護・守護は所持者より後列の生存者への軽減で、複数所持時は最強の1件のみ（重ね掛け未確認）',
+  '見破りの重ね掛け・一撃必殺の加算位置は未確認（倍率は職業スキル定義どおり）',
   '僧侶魔法の条件不成立時は行動を消費せず次の優先順位へ落とす解釈',
-  'パーティヒールの条件は「生存者全員が負傷し平均残HP80%以下」で近似',
+  'パーティヒールはHP70%以下が複数で使用。全員70%以上でも全体的に満遍なく減っていれば使うことがある（Wiki）が数値条件は未明記のため、その分は「生存者全員が負傷し平均残HP80%以下」で近似',
+  'パーティヒール救出は倒れた全員をまとめて蘇生し生存者も回復する全体効果、キュアはパーティ全員の状態異常を1人1つまで治す（Wiki魔法一覧・即時キュアも同じ）。救出で使う回復魔法の選択順はWiki未明記のため、全体救出が成立するパーティヒール優先で近似',
   '追撃・反撃・再攻撃の連携は一部（反撃→反撃、魔剣術等）を手がかり不足のため繋がず近似',
   'かばう率は60%、マジックアロー/サンダーボルトへは5%で近似',
   'パリィ・大盾の受け止めは1撃目のダメージ後に残り連続攻撃を中断する解釈',
-  'ブーストのブレス・光の斬撃への適用可否は未確認のため未適用',
-  '激闘の上限は未確認のため無制限（指揮・単騎突撃・王者の咆哮は生存中のみ有効）',
-  '連続詠唱・剣と魔法でブレスが選ばれた場合は単独行動とする近似',
+  'ブーストは物理・魔法攻撃のみ（Wiki）でブレスには未適用。光の斬撃への適用可否は未確認のため未適用',
+  '指揮・単騎突撃・王者の咆哮は物理威力のみ、魔力結界は魔法威力1.3倍（いずれも所持者生存中のみ有効）。覚醒・不屈・激闘の適用範囲は未確認のため全攻撃に適用し、激闘の上限は無制限',
+  '連続詠唱・剣と魔法でブレスが選ばれた場合の挙動はWiki未確認のため単独行動とする近似',
   '光の斬撃・アンチ・ヒーリングの初撃判定と光の斬撃の連続ヒット数え方は近似',
-  '吸収能力の上限は20+4×Lv%、回復結界は全ての回復量に適用する解釈',
+  '吸収能力は物理攻撃とアンチ・ヒーリングのみ（Wiki）で魔法・ブレスには未適用。上限は20+4×Lv%、回復結界は全ての回復量に適用する解釈',
   '二天一流の構え解除・連続行動中断の細部は近似（倒せなかった物理行動で解除）',
   '活性蘇生は初回のみ反映（2回目以降の思い出し率・デメリット無効は未反映）',
   'リザレクションは生存時のみ発動、蘇生順（ネクロ→リザ→即時蘇生）は近似',
@@ -82,7 +88,6 @@ export const BATTLE_SIM_UNIMPLEMENTED: string[] = [
   '魔造生物の核（ハッピーラビット／オメガ以外は未対応）',
   '山崩し・ドラゴンスイング・魔剣術・生贄の儀等の特殊攻撃',
   '石化（保留）・暴走・吸血衝動',
-  '吸精・魔力回復/魔力吸収・祈り等の呪文回数回復スキル',
   '45Fエルダー軍団の称号別内訳、14F軍隊アリ増援',
 ];
 
@@ -95,6 +100,8 @@ export interface BattleAllyInput {
   /** 現職・前職の職業系統ID（マスター判定用。未指定なら名前のみで判定） */
   mainClassId?: string;
   subClassId?: string;
+  /** 種族ID（種族Lv50/99スキルの付与判定用。固有NPCは未指定） */
+  raceId?: string;
   /** キャラ別行動率（未設定項目は既定50%） */
   actionRates?: ActionRates;
   /** 保存ビルドID（行動率編集の保存先。シミュレーション自体では未使用） */
@@ -154,6 +161,22 @@ export interface BattleSimResult {
   log: string[];
   approximations: string[];
   unimplemented: string[];
+}
+
+/**
+ * 動的生成する正規表現のキャッシュ。スキル名等を埋め込んだパターンは
+ * 種類が有限で、毎回 new RegExp するとコンパイルが支配的になる
+ * （1000回試行の計測で全体の約1/3）。g/y フラグ付きは lastIndex の
+ * 状態を持つためキャッシュ対象にしない（現状の動的パターンに無し）。
+ */
+const regexCache = new Map<string, RegExp>();
+function cachedRegExp(source: string): RegExp {
+  let re = regexCache.get(source);
+  if (!re) {
+    re = new RegExp(source);
+    regexCache.set(source, re);
+  }
+  return re;
 }
 
 // ---------- 乱数（シード再現可能） ----------
@@ -268,7 +291,7 @@ interface Combatant {
   healBarrierValue: number;
   /** このターン残り行動回数（救出消費判定用） */
   actionsLeft: number;
-  /** 種族分類（敵マスターの人型/魔物/不死/竜族/神魔。味方は未設定） */
+  /** 種族分類（人型/魔物/不死/竜族/神魔。味方は種族データから導出） */
   category: string;
   /** 激昂補正前の攻撃回数 */
   baseHits: number;
@@ -298,6 +321,25 @@ interface Combatant {
   actedThisTurn: boolean;
   deadAtTurnStart: boolean;
   deathCounted: boolean;
+  /**
+   * スキル判定キャッシュ（高速化用）。skills は戦闘中に変わらないため、
+   * テンプレートから複製した戦闘員同士で Map を共有して試行をまたいで再利用する
+   */
+  /** 自動結界・増幅・ターン終了効果の事前解析（毎ターンのラベル走査回避） */
+  autoBarriers: { turn: number; kind: BarrierKind }[];
+  amplifyEvents: {
+    turn: number;
+    type: 'magic' | 'element' | 'breath';
+    mult: number;
+    labelName: string;
+    elementKey?: string;
+    spellName?: string;
+  }[];
+  hpDamagePcts: number[];
+  turnEndHeals: { kind: 'rec' | 'all'; pct: number }[];
+  skillCache: Record<string, boolean>;
+  baseSkillCache: Record<string, string | undefined>;
+  skillRateCache: Record<string, number>;
 }
 
 const MAGE_SPELLS: Record<string, { coef: number; base: number | ((lv: number) => number); range: (lv: number) => number; element: string }> = {
@@ -351,13 +393,13 @@ function powerFromSkills(
   for (const sk of activeSkills) {
     if (sk.group !== group) continue;
     const pctMatch = sk.label.match(
-      new RegExp(`^\\[([+-]?\\d+(?:\\.\\d+)?)%\\]${name}(?:の増減\\(%\\))?$`)
+      cachedRegExp(`^\\[([+-]?\\d+(?:\\.\\d+)?)%\\]${name}(?:の増減\\(%\\))?$`)
     );
     if (pctMatch) {
       pct += Number(pctMatch[1]);
       continue;
     }
-    const multMatch = sk.label.match(new RegExp(`^\\[(\\d+(?:\\.\\d+)?)倍\\]${name}$`));
+    const multMatch = sk.label.match(cachedRegExp(`^\\[(\\d+(?:\\.\\d+)?)倍\\]${name}$`));
     if (multMatch) mult *= Number(multMatch[1]);
   }
   return (1 + pct / 100) * mult;
@@ -366,10 +408,11 @@ function powerFromSkills(
 /** 呪文倍率[◯倍]呪文名の上限（有効スキルの積。装備画面表示と同値になる想定） */
 function spellMultCapsFromSkills(skills: string[]): Record<string, number> {
   const caps: Record<string, number> = {};
-  for (const spell of Object.keys(MAGE_SPELLS)) {
+  // 回復呪文の[◯倍]ヒール等も攻撃魔法と同じ1〜上限ロール（対象ごと）
+  for (const spell of [...Object.keys(MAGE_SPELLS), 'ヒール', 'ヒールプラス', 'パーティヒール']) {
     let cap = 1;
     for (const label of skills) {
-      const m = label.match(new RegExp(`^\\[(\\d+(?:\\.\\d+)?)倍\\]${spell}$`));
+      const m = label.match(cachedRegExp(`^\\[(\\d+(?:\\.\\d+)?)倍\\]${spell}$`));
       if (m) cap *= Number(m[1]);
     }
     if (cap !== 1) caps[spell] = cap;
@@ -388,39 +431,151 @@ function spellMultRoll(st: BattleState, actor: Combatant, spell: string): number
   return cap > 1 ? Math.pow(cap, st.rng()) : 1;
 }
 
-/** [僧侶Lv30]祝福: PT全員魔法威力1.5倍・マスター1.6倍（所持者生存中のみ） */
+/**
+ * 前処理バフの発動者の選び方（近似）: 候補の中で敏捷が最も低い者、
+ * 同値なら前列側。46F実機では祝福所持者がミストドラゴン（敏捷20）・
+ * シードラゴンA/B（敏捷12）でシードラゴンAが発動したため、
+ * 前列順・後列順では説明できず、この解釈で合わせている（未確認）。
+ */
+function pickBuffHolder(candidates: Combatant[]): Combatant | undefined {
+  return [...candidates].sort(
+    (a, b) => a.base.agi - b.base.agi || a.position - b.position
+  )[0];
+}
+
+/**
+ * [僧侶Lv30]祝福: PT全員魔法威力1.5倍・マスター1.6倍（所持者生存中のみ）。
+ * 発動者は最強の所持者で、同倍率時は pickBuffHolder の解釈。
+ */
+function blessingInfo(
+  st: BattleState,
+  side: Side
+): { mult: number; holder: Combatant } | null {
+  const holders = alive(sideList(st, side)).filter((c) => hasBaseSkill(c, '祝福'));
+  if (holders.length === 0) return null;
+  const multOf = (c: Combatant) => (isMasterSkill(c, '祝福') ? 1.6 : 1.5);
+  const mult = Math.max(...holders.map(multOf));
+  const holder = pickBuffHolder(holders.filter((c) => multOf(c) === mult))!;
+  return { mult, holder };
+}
+
 function blessingMult(st: BattleState, actor: Combatant): number {
-  let mult = 1;
-  for (const c of alive(sideList(st, actor.side))) {
-    if (hasBaseSkill(c, '祝福')) {
-      mult = Math.max(mult, isMasterSkill(c, '祝福') ? 1.6 : 1.5);
-    }
+  return blessingInfo(st, actor.side)?.mult ?? 1;
+}
+
+/**
+ * 祝福の発動をログへ出す。所持者・倍率が変わった時だけ出し、
+ * 毎ターン繰り返さない（所持者が倒れて消えた場合は次回発動時に再表示）。
+ * 結界と同じ2行形式（発動行＋次の行に効果）。マスターは実機どおり(M)。
+ * 陣営ごとに呼ぶ（敵の祝福が味方の前処理に混ざらないように）。
+ */
+function announceBlessing(st: BattleState, side: Side) {
+  const info = blessingInfo(st, side);
+  const key = info ? `${info.holder.name}:${info.mult}` : '';
+  if (info && key !== st.blessingAnnounced[side]) {
+    logLine(st, `${info.holder.name}の祝福${info.mult > 1.5 ? '(M)' : ''}`);
+    logLine(st, `  パーティメンバーの魔法威力が${info.mult}倍になった`);
   }
-  return mult;
+  st.blessingAnnounced[side] = key;
+}
+
+/**
+ * ターン前処理系バフ（指揮・魔力結界・回復結界・単騎突撃）の発動ログ。
+ * 結界と同じ2行形式（発動行＋次の行に「パーティメンバーが◯◯になった」）。
+ * 所持者が変わった時だけ出す。発動者は最強の所持者で、同倍率時は
+ * pickBuffHolder の解釈（祝福と同じ近似）。陣営ごとに呼ぶ。
+ */
+function announceBuffHolder(
+  st: BattleState,
+  side: Side,
+  buffKey: string,
+  holder: Combatant | undefined,
+  label: string,
+  detail: string
+) {
+  const key = `${side}:${buffKey}`;
+  const holderKey = holder ? holder.name : '';
+  if (holder && holderKey !== st.buffAnnounced[key]) {
+    logLine(st, `${holder.name}の${label}`);
+    logLine(st, `  ${detail}`);
+  }
+  st.buffAnnounced[key] = holderKey;
+}
+
+function announceCommand(st: BattleState, side: Side) {
+  const holders = alive(sideList(st, side)).filter((c) => hasBaseSkill(c, '指揮'));
+  const multOf = (c: Combatant) => (isMasterSkill(c, '指揮') ? 1.5 : 1.4);
+  const best = holders.length > 0 ? Math.max(...holders.map(multOf)) : 1;
+  const holder = pickBuffHolder(holders.filter((c) => multOf(c) === best));
+  announceBuffHolder(
+    st,
+    side,
+    '指揮',
+    holder,
+    '指揮',
+    `パーティメンバーの物理攻撃威力が${best}倍になった`
+  );
+}
+
+function announcePartyBuffs(st: BattleState, side: Side) {
+  const party = alive(sideList(st, side));
+  const holderOf = (needle: string) =>
+    pickBuffHolder(party.filter((c) => hasSkill(c, needle)));
+  announceBuffHolder(
+    st,
+    side,
+    '魔力結界',
+    holderOf('魔力結界'),
+    '魔力結界',
+    'パーティメンバーの魔法威力が1.3倍になった'
+  );
+  const healHolders = party.filter((c) => c.healBarrierValue > 1);
+  const bestHeal =
+    healHolders.length > 0
+      ? Math.max(...healHolders.map((c) => c.healBarrierValue))
+      : 1;
+  const healHolder = pickBuffHolder(
+    healHolders.filter((c) => c.healBarrierValue === bestHeal)
+  );
+  announceBuffHolder(
+    st,
+    side,
+    '回復結界',
+    healHolder,
+    '回復結界',
+    `パーティメンバーの回復量が${bestHeal}倍になった`
+  );
+  announceBuffHolder(
+    st,
+    side,
+    '単騎突撃',
+    holderOf('単騎突撃'),
+    '単騎突撃',
+    'パーティメンバーの物理攻撃威力が1.3倍になった'
+  );
 }
 
 function hasSkill(c: Combatant, needle: string): boolean {
-  return c.skills.some((s) => s.includes(needle));
+  let v = c.skillCache[needle];
+  if (v === undefined) {
+    v = c.skills.some((s) => s.includes(needle));
+    c.skillCache[needle] = v;
+  }
+  return v;
 }
 
 /**
  * 割り込みスキル本体のラベル（[剣士Lv15]打ち合い・[戦術]再攻撃等）。
  * [x1.5]打ち合い・[1.5倍]反撃適正・[+8%]殺意のような倍率/加算ラベルは本体ではない。
  */
-const baseSkillCache = new WeakMap<Combatant, Map<string, string | undefined>>();
 function baseSkillLabel(c: Combatant, name: string): string | undefined {
-  let cache = baseSkillCache.get(c);
-  if (!cache) {
-    cache = new Map();
-    baseSkillCache.set(c, cache);
-  }
-  if (!cache.has(name)) {
-    cache.set(
-      name,
-      c.skills.find((s) => new RegExp(`^\\[(?:戦術|[^\\]]*Lv\\d+)\\]${name}`).test(s))
+  // キャッシュはテンプレート共有のため試行をまたいで効く
+  if (!(name in c.baseSkillCache)) {
+    c.baseSkillCache[name] = c.skills.find((s) =>
+      cachedRegExp(`^\\[(?:戦術|[^\\]]*Lv\\d+)\\]${name}`).test(s)
     );
   }
-  return cache.get(name);
+  return c.baseSkillCache[name];
 }
 
 function hasBaseSkill(c: Combatant, name: string): boolean {
@@ -438,19 +593,31 @@ function isMasterSkill(c: Combatant, name: string): boolean {
  * （魔法支援・危機回避・殺意等でWiki明記の上限80%を共通近似とする）。
  */
 function skillRate(c: Combatant, name: string, formula: (c: Combatant) => number): number {
+  // 発動率は基本能力値・Lv・スキルラベル（いずれも不変）と rabbitBoosts
+  // だけで決まるため、名前+ウサギ数でキャッシュできる
+  const cacheKey = `${name}:${c.rabbitBoosts}`;
+  const cached = c.skillRateCache[cacheKey];
+  if (cached !== undefined) return cached;
   const label = baseSkillLabel(c, name);
-  if (!label) return 0;
-  const embedded = label.match(new RegExp(`${name}\\((\\d+(?:\\.\\d+)?)[%％]\\)`));
-  if (embedded) return Number(embedded[1]);
+  if (!label) {
+    c.skillRateCache[cacheKey] = 0;
+    return 0;
+  }
+  const embedded = label.match(cachedRegExp(`${name}\\((\\d+(?:\\.\\d+)?)[%％]\\)`));
+  if (embedded) {
+    const v = Number(embedded[1]);
+    c.skillRateCache[cacheKey] = v;
+    return v;
+  }
   let rate = formula(c);
   for (const s of c.skills) {
-    const add = s.match(new RegExp(`^\\[\\+(\\d+(?:\\.\\d+)?)%\\]${name}$`));
+    const add = s.match(cachedRegExp(`^\\[\\+(\\d+(?:\\.\\d+)?)%\\]${name}$`));
     if (add) rate += Number(add[1]);
   }
   for (const s of c.skills) {
     const mul =
-      s.match(new RegExp(`^\\[x(\\d+(?:\\.\\d+)?)\\]${name}$`)) ??
-      s.match(new RegExp(`^\\[(\\d+(?:\\.\\d+)?)倍\\]${name}(?:適正|補正)$`));
+      s.match(cachedRegExp(`^\\[x(\\d+(?:\\.\\d+)?)\\]${name}$`)) ??
+      s.match(cachedRegExp(`^\\[(\\d+(?:\\.\\d+)?)倍\\]${name}(?:適正|補正)$`));
     if (mul) rate *= Number(mul[1]);
   }
   // [月兎Lv99]幸せのウサギ: 自分以外のPTメンバー数だけ発動率上昇判定。
@@ -458,7 +625,9 @@ function skillRate(c: Combatant, name: string, formula: (c: Combatant) => number
   for (let i = 0; i < c.rabbitBoosts; i++) {
     rate += (100 - rate) * (rate < 10 ? 0.03 : 0.06);
   }
-  return Math.min(80, Math.max(0, rate));
+  const result = Math.min(80, Math.max(0, rate));
+  c.skillRateCache[cacheKey] = result;
+  return result;
 }
 
 /** 割り込み物理攻撃が可能か（攻撃行動率0%では発動しない。Wiki追撃・反撃・再攻撃） */
@@ -478,9 +647,39 @@ function bigRiseRate(raw: number): number {
 }
 
 /**
+ * 味方種族の分類（Wiki「種族データ」2026-12-28照合）。
+ * 敵の種族特効（例: シードラゴンの[2.0倍]不死に特効）を味方にも
+ * 適用するために使う。固有NPCは raceId 未指定のため種族名で引く。
+ */
+const RACE_CATEGORY: Record<string, string> = {
+  human: '人型',
+  pygmy: '人型',
+  gnome: '人型',
+  dwarf: '人型',
+  darkelf: '人型',
+  vampire: '不死',
+  elf: '人型',
+  psychic: '人型',
+  werecat: '人型',
+  dragonnewt: '竜族',
+  amazoness: '人型',
+  homunculus: '魔物',
+  undeadman: '不死',
+  giant: '人型',
+  tengu: '魔物',
+  oni: '神魔',
+  cyborg: '人型',
+  humanoid: '人型',
+};
+const RACE_NAME_CATEGORY: Record<string, string> = Object.fromEntries(
+  RACES.map((r) => [r.name, RACE_CATEGORY[r.id] ?? ''])
+);
+
+/**
  * 種族特効倍率（Wiki攻撃系スキル）。
  * [◯倍]◯◯に特効 / [Lv倍]◯◯に特効（Lv×0.01倍）。
- * 対象の分類が不明（味方）な場合は等倍。
+ * 物理攻撃と光の斬撃にのみ適用し、魔法・ブレスには効かない。
+ * 対象の分類が不明な場合は等倍。
  */
 function tokkoMult(actor: Combatant, target: Combatant): number {
   if (!target.category) return 1;
@@ -515,7 +714,11 @@ function boostRoll(
   return { mult: lo + st.rng() * (hi - lo), active: true };
 }
 
-/** 指揮・単騎突撃・王者の咆哮のPT全体攻撃補正（所持者生存中のみ） */
+/**
+ * 指揮・単騎突撃・王者の咆哮のPT全体物理威力補正（所持者生存中のみ）。
+ * Wiki「攻撃系スキル」「Glossary」ではいずれも物理威力系のため、
+ * 魔法・ブレス・光の斬撃/アンチ・ヒーリングには適用しない。
+ */
 function partyCommandMult(st: BattleState, actor: Combatant): number {
   let mult = 1;
   for (const c of alive(sideList(st, actor.side))) {
@@ -528,6 +731,17 @@ function partyCommandMult(st: BattleState, actor: Combatant): number {
   return mult;
 }
 
+/** [狩人Lv70]見破り: PT全員の命中精度1.3倍・マスター1.4倍（所持者生存中のみ、重ね掛け未確認のため最大値） */
+function partyHitMult(st: BattleState, actor: Combatant): number {
+  let mult = 1;
+  for (const c of alive(sideList(st, actor.side))) {
+    if (hasBaseSkill(c, '見破り')) {
+      mult = Math.max(mult, isMasterSkill(c, '見破り') ? 1.4 : 1.3);
+    }
+  }
+  return mult;
+}
+
 /** [侍Lv30]不屈: HP最大で1.0倍、HP1で2.5倍（マスター3.0倍）の直線 */
 function fukutsuMult(actor: Combatant): number {
   if (!hasBaseSkill(actor, '不屈')) return 1;
@@ -536,10 +750,26 @@ function fukutsuMult(actor: Combatant): number {
   return 1 + (cap - 1) * (1 - Math.min(1, Math.max(0, ratio)));
 }
 
-/** 戦闘中補正の共通倍率（指揮・覚醒・不屈・激闘） */
-function battleBuffMult(st: BattleState, actor: Combatant): number {
+/**
+ * [戦術]魔力結界: PT全体の魔法威力1.3倍（Wiki「Glossary」）。
+ * 所持者が倒れると消え、複数所持時は1体でも生存していれば残る。
+ */
+function magicBarrierMult(st: BattleState, actor: Combatant): number {
+  return alive(sideList(st, actor.side)).some((c) => hasSkill(c, '魔力結界')) ? 1.3 : 1;
+}
+
+/**
+ * 戦闘中補正の共通倍率（指揮系・覚醒・不屈・激闘）。
+ * 指揮・単騎突撃・王者の咆哮は物理威力のみのため kind='phys' の時だけ含める。
+ * 覚醒・不屈・激闘の適用範囲は未確認のため従来どおり全攻撃に適用する。
+ */
+function battleBuffMult(
+  st: BattleState,
+  actor: Combatant,
+  kind: 'phys' | 'magic' | 'breath'
+): number {
   return (
-    partyCommandMult(st, actor) *
+    (kind === 'phys' ? partyCommandMult(st, actor) : 1) *
     (actor.awakened && hasBaseSkill(actor, '覚醒') ? 2 : 1) *
     fukutsuMult(actor) *
     (1 + actor.gekitouPct / 100)
@@ -568,13 +798,24 @@ function speedMultFromSkills(skills: string[]): number {
   return m;
 }
 
-/** 敵マスターの特殊スキル原文から、伝説時点で有効なスキルラベルを抽出（恐ろしい以上は除外） */
+/**
+ * 敵マスターの特殊スキル原文から、伝説時点で有効なスキルラベルを抽出する。
+ * 原文は「共通：…／魔性以上：…／宿った以上：…／伝説以上：…／恐ろしい以上：…」
+ * の称号閾値で区切られ、伝説列では恐ろしい以上・壊れた以上の分は未発動。
+ * 閾値マーカーとラベルを出現順に走査し、直近の閾値で有効/無効を切り替える
+ * （旧実装は「/」分割で恐ろしい以上を含むセグメントを丸ごと捨てていたため、
+ * 同セグメント内の共通・魔性以上のラベルや[1/2]等の分数ラベルが脱落していた）。
+ */
 function parseEnemySkills(master: EnemyMasterRecord): string[] {
   const labels: string[] = [];
-  for (const segment of master.specialSkills.split('/')) {
-    if (segment.includes('恐ろしい以上')) continue;
-    for (const m of segment.matchAll(/\[([^\]]+)\]([^\s、/]+)/g)) {
-      labels.push(`[${m[1]}]${m[2]}`);
+  let active = true;
+  const token =
+    /(共通|魔性以上|宿った以上|伝説以上|恐ろしい以上|壊れた以上)[:：]|\[([^\]]+)\]([^\s、/／]+)/g;
+  for (const m of master.specialSkills.matchAll(token)) {
+    if (m[1]) {
+      active = m[1] !== '恐ろしい以上' && m[1] !== '壊れた以上';
+    } else if (active) {
+      labels.push(`[${m[2]}]${m[3]}`);
     }
   }
   return labels;
@@ -582,8 +823,8 @@ function parseEnemySkills(master: EnemyMasterRecord): string[] {
 
 function parseResistPct(text: string, key: string): number | null {
   // 敵マスターの耐性表記は全角「：」と半角「: 」が混在する。無効は0%
-  if (new RegExp(`${key}[:：]\\s*無効`).test(text)) return 0;
-  const m = text.match(new RegExp(`${key}[:：]\\s*([\\d.]+)%`));
+  if (cachedRegExp(`${key}[:：]\\s*無効`).test(text)) return 0;
+  const m = text.match(cachedRegExp(`${key}[:：]\\s*([\\d.]+)%`));
   return m ? Number(m[1]) : null;
 }
 
@@ -591,7 +832,11 @@ function parseSpellUses(spellsText: string, names: string[]): { known: string[];
   const known: string[] = [];
   const uses: Record<string, number> = {};
   for (const name of names) {
-    const idx = spellsText.indexOf(name);
+    // 境界判定: 「ヒールプラス」の中の「ヒール」を拾わない（幻のヒール防止）
+    let idx = spellsText.indexOf(name);
+    while (idx >= 0 && /[ァ-ヶ]/.test(spellsText[idx + name.length] ?? '')) {
+      idx = spellsText.indexOf(name, idx + 1);
+    }
     if (idx < 0) continue;
     known.push(name);
     const rest = spellsText.slice(idx + name.length, idx + name.length + 12);
@@ -631,7 +876,7 @@ export function deriveSpells(
   const maxMagicLv = (kind: string) => {
     let max = 0;
     for (const label of skills) {
-      const m = label.match(new RegExp(`\\[Lv(\\d+)\\]${kind}`));
+      const m = label.match(cachedRegExp(`\\[Lv(\\d+)\\]${kind}`));
       if (m) max = Math.max(max, Number(m[1]));
     }
     return max;
@@ -639,8 +884,11 @@ export function deriveSpells(
   const learned = (order: string[], kind: string) => {
     const cap = maxMagicLv(kind);
     return order.filter((name, i) => {
-      if (skills.some((x) => x.includes(`[忘却]${name}`))) return false;
-      if (skills.some((x) => x.includes(`[習得]${name}`))) return true;
+      // 境界判定: [習得]ヒールプラスでヒールまで習得扱いにしない
+      const exact = (prefix: string) =>
+        skills.some((x) => cachedRegExp(`\\[${prefix}\\]${name}(?![ァ-ヶ])`).test(x));
+      if (exact('忘却')) return false;
+      if (exact('習得')) return true;
       return i + 1 <= cap && level >= 1 + 3 * i;
     });
   };
@@ -650,7 +898,7 @@ export function deriveSpells(
   for (const name of [...mageSpells, ...priestSpells]) {
     let uses = 1;
     for (const label of skills) {
-      const m = label.match(new RegExp(`\\[(\\d+)回\\]${name}`));
+      const m = label.match(cachedRegExp(`\\[(\\d+)回\\]${name}(?![ァ-ヶ])`));
       if (m) uses = Math.max(uses, Number(m[1]));
     }
     spellUses[name] = uses;
@@ -687,6 +935,95 @@ function breathBasePower(level: number): number {
   }
   // Lv95超は表への二次近似で外挿（要検証）
   return 0.0597 * level * level + 3.14 * level + 17.1;
+}
+
+
+/** 自動結界・増幅・ターン終了効果をラベルから事前解析する（順序は従来の走査順） */
+function parseSchedules(skills: string[]): Pick<
+  Combatant,
+  'autoBarriers' | 'amplifyEvents' | 'hpDamagePcts' | 'turnEndHeals'
+> {
+  const autoBarriers: Combatant['autoBarriers'] = [];
+  for (const [needle, kind] of [
+    ['物理結界Lv', 'phys'],
+    ['魔法結界Lv', 'magic'],
+    ['ブレス結界Lv', 'breath'],
+  ] as [string, BarrierKind][]) {
+    for (const label of skills) {
+      const m = label.match(cachedRegExp(`${needle}(\\d+)`));
+      if (m) autoBarriers.push({ turn: Number(m[1]), kind });
+    }
+  }
+  const amplifyEvents: Combatant['amplifyEvents'] = [];
+  const hpDamagePcts: number[] = [];
+  const turnEndHeals: Combatant['turnEndHeals'] = [];
+  for (const label of skills) {
+    const t = label.match(/魔法威力増幅T(\d+)/);
+    if (t) {
+      const mult = ({ 5: 1.6, 10: 2, 15: 3, 20: 5 } as Record<number, number>)[
+        Number(t[1])
+      ];
+      if (mult) {
+        amplifyEvents.push({
+          turn: Number(t[1]),
+          type: 'magic',
+          mult,
+          labelName: `魔法威力増幅T${t[1]}`,
+        });
+      }
+    }
+    const el = label.match(/(魔矢|炎撃|冷撃|雷撃|核撃)増幅Lv(\d+)/);
+    if (el) {
+      const mult = ({ 1: 1.3, 2: 2, 3: 2.8 } as Record<number, number>)[Number(el[2])];
+      if (mult) {
+        amplifyEvents.push({
+          turn: Number(el[2]),
+          type: 'element',
+          mult,
+          labelName: `${el[1]}増幅lv${el[2]}`,
+          // 増幅ラベル名（炎撃/冷撃/雷撃）と魔法側の属性キー
+          // （火炎/吹雪/稲妻）が異なるため変換して保持する
+          elementKey: (
+            { 魔矢: '魔矢', 炎撃: '火炎', 冷撃: '吹雪', 雷撃: '稲妻', 核撃: '核撃' } as Record<
+              string,
+              string
+            >
+          )[el[1]],
+          spellName: (
+            {
+              魔矢: 'マジックアロー',
+              炎撃: 'ファイヤーボール',
+              冷撃: 'ブリザード',
+              雷撃: 'サンダーボルト',
+              核撃: 'ニュークリア',
+            } as Record<string, string>
+          )[el[1]],
+        });
+      }
+    }
+    const br = label.match(/ブレス増幅Lv(\d+)/);
+    if (br) {
+      const mult = ({ 1: 1.3, 2: 2, 3: 2.8, 5: 3, 10: 5, 20: 10 } as Record<
+        number,
+        number
+      >)[Number(br[1])];
+      if (mult) {
+        amplifyEvents.push({
+          turn: Number(br[1]),
+          type: 'breath',
+          mult,
+          labelName: `ブレス増幅lv${br[1]}`,
+        });
+      }
+    }
+    const dmg = label.match(/\[-(\d+(?:\.\d+)?)%\]HPダメージ/);
+    if (dmg) hpDamagePcts.push(Number(dmg[1]));
+    const rec = label.match(/\[(\d+(?:\.\d+)?)%\]回復能力/);
+    if (rec) turnEndHeals.push({ kind: 'rec', pct: Number(rec[1]) });
+    const all = label.match(/\[(\d+(?:\.\d+)?)%\]全体回復/);
+    if (all) turnEndHeals.push({ kind: 'all', pct: Number(all[1]) });
+  }
+  return { autoBarriers, amplifyEvents, hpDamagePcts, turnEndHeals };
 }
 
 function enemyCombatant(master: EnemyMasterRecord, position: number, suffix: string): Combatant {
@@ -728,8 +1065,8 @@ function enemyCombatant(master: EnemyMasterRecord, position: number, suffix: str
     // 敵の呪文倍率上限はマスター表記（例: ニュークリア：1回、1.0倍）から。
     // 威力・耐性値は基本能力値ボーナス込みの詳細データのため追加しない
     spellMultCaps: Object.fromEntries(
-      Object.keys(MAGE_SPELLS).flatMap((spell) => {
-        const m = master.spells.match(new RegExp(`${spell}：\\d+回、(\\d+(?:\\.\\d+)?)倍`));
+      [...Object.keys(MAGE_SPELLS), 'ヒール', 'ヒールプラス', 'パーティヒール'].flatMap((spell) => {
+        const m = master.spells.match(cachedRegExp(`${spell}：\\d+回、(\\d+(?:\\.\\d+)?)倍`));
         return m && Number(m[1]) !== 1 ? [[spell, Number(m[1])]] : [];
       })
     ),
@@ -789,7 +1126,11 @@ function enemyCombatant(master: EnemyMasterRecord, position: number, suffix: str
     // 敵の行動率はマスターに無いため推定（既定値）
     rates: { ...DEFAULT_ACTION_RATES },
     rescueGuaranteed: false,
-    healBarrierValue: skills.some((x) => x.includes('回復結界')) ? 2 : 1,
+    healBarrierValue: skills.some((x) => x.includes('回復結界'))
+      ? skills.some((x) => x.includes('回復結界') && x.includes('マスター'))
+        ? 2.4
+        : 2
+      : 1,
     actionsLeft: 0,
     actedThisTurn: false,
     deadAtTurnStart: false,
@@ -809,6 +1150,10 @@ function enemyCombatant(master: EnemyMasterRecord, position: number, suffix: str
     forcedReviveUsed: false,
     instantReviveDone: false,
     baseMaxHp: lg.hp ?? 1,
+    ...parseSchedules(skills),
+    skillCache: {},
+    baseSkillCache: {},
+    skillRateCache: {},
   };
 }
 
@@ -823,6 +1168,24 @@ function allyCombatant(input: BattleAllyInput, position: number): Combatant {
   const jobSkill = (lv: number, normal: string, master: string) => {
     if (input.level >= lv) skills.push(isMasterClass ? master : normal);
   };
+  // 後列軽減（鉄壁・保護・守護）・見破り・一撃必殺・連続攻撃・見切り・2回行動も
+  // 現職・Lvから導出する（前職の職業スキルは継承されない）
+  if (input.mainClassId === 'warrior') {
+    jobSkill(15, '[戦士Lv15]鉄壁', '[戦士マスターLv15]鉄壁');
+  } else if (input.mainClassId === 'priest') {
+    jobSkill(15, '[僧侶Lv15]保護', '[僧侶マスターLv15]保護');
+  } else if (input.mainClassId === 'lord') {
+    jobSkill(15, '[君主Lv15]守護', '[君主マスターLv15]守護');
+  } else if (input.mainClassId === 'hunter') {
+    jobSkill(70, '[狩人Lv70]見破り', '[狩人マスターLv70]見破り');
+  } else if (input.mainClassId === 'samurai') {
+    jobSkill(15, '[侍Lv15]一撃必殺', '[侍マスターLv15]一撃必殺');
+  } else if (input.mainClassId === 'kensei') {
+    jobSkill(15, '[剣聖Lv15]連続攻撃', '[剣聖マスターLv15]連続攻撃');
+    jobSkill(70, '[剣聖Lv70]見切り', '[剣聖マスターLv70]見切り');
+  } else if (input.mainClassId === 'thief') {
+    jobSkill(30, '[盗賊Lv30]2回行動', '[盗賊マスターLv30]2回行動');
+  }
   if (input.mainClassId === 'swordsman') {
     jobSkill(15, '[剣士Lv15]打ち合い', '[剣士マスターLv15]打ち合い');
     jobSkill(30, '[剣士Lv30]魔法支援', '[剣士マスターLv30]魔法支援');
@@ -847,6 +1210,7 @@ function allyCombatant(input: BattleAllyInput, position: number): Combatant {
   // 確定式一式: 破壊魔法・魔力増幅・剣と魔法・連続詠唱も現職・Lvから導出
   if (input.mainClassId === 'mage') {
     jobSkill(15, '[魔法使いLv15]魔力増幅', '[魔法使いマスターLv15]魔力増幅');
+    jobSkill(30, '[魔法使いLv30]魔力吸収', '[魔法使いマスターLv30]魔力吸収');
     jobSkill(70, '[魔法使いLv70]破壊魔法', '[魔法使いマスターLv70]破壊魔法');
   } else if (input.mainClassId === 'spellsword') {
     jobSkill(30, '[秘法剣士Lv30]剣と魔法', '[秘法剣士マスターLv30]剣と魔法');
@@ -854,6 +1218,14 @@ function allyCombatant(input: BattleAllyInput, position: number): Combatant {
     jobSkill(30, '[賢者Lv30]連続詠唱', '[賢者マスターLv30]連続詠唱');
   } else if (input.mainClassId === 'priest') {
     jobSkill(30, '[僧侶Lv30]祝福', '[僧侶マスターLv30]祝福');
+  }
+  // 種族Lv50/99スキル: RaceDef.raceSkills のうち処理済みのものだけを
+  // Lv到達時に付与する（固有NPCは固定スキル側で持つため raceId 未指定）
+  if (input.raceId) {
+    const race = RACES.find((r) => r.id === input.raceId);
+    for (const rs of race?.raceSkills ?? []) {
+      if (input.level >= rs.level && !skills.includes(rs.label)) skills.push(rs.label);
+    }
   }
   const { mageSpells, priestSpells, spellUses } = deriveSpells(skills, input.level);
   // ブレス攻撃は[戦術]ファイヤー/コールド/サンダーブレス所持時のみ可能
@@ -870,17 +1242,19 @@ function allyCombatant(input: BattleAllyInput, position: number): Combatant {
   const cut = (needle: string) => {
     let pct = 0;
     for (const label of skills) {
-      const m = label.match(new RegExp(`\\[-(\\d+(?:\\.\\d+)?)%\\]${needle}`));
+      const m = label.match(cachedRegExp(`\\[-(\\d+(?:\\.\\d+)?)%\\]${needle}`));
       if (m) pct += Number(m[1]);
     }
     return Math.max(0.01, 1 - pct / 100);
   };
-  const strong = (needle: string) => {
+  // [◯/◯]◯◯に強い と [弱点]◯◯に弱い（×2）の集計。
+  // 旧実装は [弱点]攻撃に強い を探していたため弱点が効いていなかった
+  const strong = (needle: string, weakNeedle?: string) => {
     let mult = 1;
     for (const label of skills) {
-      const m = label.match(new RegExp(`\\[(\\d+)\\/(\\d+)\\]${needle}`));
+      const m = label.match(cachedRegExp(`\\[(\\d+)\\/(\\d+)\\]${needle}`));
       if (m) mult *= Number(m[1]) / Number(m[2]);
-      if (label.includes(`[弱点]${needle}`)) mult *= 2;
+      if (weakNeedle && label.includes(`[弱点]${weakNeedle}`)) mult *= 2;
     }
     return mult;
   };
@@ -903,10 +1277,10 @@ function allyCombatant(input: BattleAllyInput, position: number): Combatant {
     if (skills.some((x) => x.includes(`${needle}無効`))) return 0;
     let pct = 100;
     for (const label of skills) {
-      const m = label.match(new RegExp(`\\[(\\d+)\\/(\\d+)\\]${needle}`));
+      const m = label.match(cachedRegExp(`\\[(\\d+)\\/(\\d+)\\]${needle}`));
       if (m) pct *= Number(m[1]) / Number(m[2]);
       // [◯倍]◯◯に弱い（例: [2倍]眠りに弱い）は被付与率が◯倍
-      const weak = label.match(new RegExp(`\\[(\\d+(?:\\.\\d+)?)倍\\]${needle}に弱い`));
+      const weak = label.match(cachedRegExp(`\\[(\\d+(?:\\.\\d+)?)倍\\]${needle}に弱い`));
       if (weak) pct *= Number(weak[1]);
     }
     return pct;
@@ -965,14 +1339,14 @@ function allyCombatant(input: BattleAllyInput, position: number): Combatant {
     // 体力→攻撃に強い 0.96^(体力−20) を被補正へ
     physResist:
       Math.max(0.01, 1 - a.physCutPct / 100) *
-      strong('攻撃に強い') *
+      strong('攻撃に強い', '攻撃に弱い') *
       baseResistBonus(s.vit),
     pierceResist:
       strong('貫通防御') * (skills.some((x) => x.includes('[弱点]貫通に弱い')) ? 2 : 1),
-    critResist: strong('クリティカル・ガード'),
+    critResist: strong('クリティカル・ガード', '必殺に弱い'),
     // 精神→魔法に強い 0.96^(精神−20) を被補正へ
-    magicResist: cut('魔法ダメージ軽減') * strong('魔法に強い') * baseResistBonus(s.spr),
-    breathResist: cut('ブレスダメージ軽減') * strong('ブレスに強い'),
+    magicResist: cut('魔法ダメージ軽減') * strong('魔法に強い', '魔法に弱い') * baseResistBonus(s.spr),
+    breathResist: cut('ブレスダメージ軽減') * strong('ブレスに強い', 'ブレスに弱い'),
     spellResist,
     sleepResistPct: statusResist('眠り'),
     confusionResistPct: statusResist('混乱'),
@@ -987,17 +1361,24 @@ function allyCombatant(input: BattleAllyInput, position: number): Combatant {
     breathKinds: Math.min(3, breathKinds),
     breathUses: Math.min(3, breathKinds),
     breathPower,
+    // [盗賊Lv30]2回行動は職業スキルなので現職盗賊のみ（前職は継承なし。
+    // mainClassId未指定の旧入力のみ職業名の先頭で判定する互換フォールバック）
     actionsPerTurn:
       skills.some((x) => x.includes('3回行動'))
         ? 3
         : skills.some((x) => x.includes('連続行動')) ||
-            (input.classNames.some((c) => c.includes('盗賊')) && input.level >= 30)
+            (input.level >= 30 &&
+              (input.mainClassId === 'thief' ||
+                (input.mainClassId == null &&
+                  (input.classNames[0] ?? '').includes('盗賊'))))
           ? 2
           : 1,
-    // 秘法剣士マスターLv30剣と魔法は速さ1.2倍
+    // 秘法剣士マスターLv30剣と魔法は速さ1.2倍。
+    // 盗賊Lv30の2回行動は非マスターで速さ0.8倍（マスターは等倍）
     speedMult:
       speedMultFromSkills(skills) *
-      (input.mainClassId === 'spellsword' && isMasterClass && input.level >= 30 ? 1.2 : 1),
+      (input.mainClassId === 'spellsword' && isMasterClass && input.level >= 30 ? 1.2 : 1) *
+      (input.mainClassId === 'thief' && input.level >= 30 && !isMasterClass ? 0.8 : 1),
     ...attackMethodFlags(skills),
     meleeApt: skills.some((x) => x.includes('近距離攻撃適正')),
     rangedApt: skills.some((x) => x.includes('遠距離攻撃適正')),
@@ -1046,7 +1427,12 @@ function allyCombatant(input: BattleAllyInput, position: number): Combatant {
     actedThisTurn: false,
     deadAtTurnStart: false,
     deathCounted: false,
-    category: '',
+    // 敵の種族特効を味方にも適用するため分類を持たせる。
+    // raceId が無い固有NPC等は種族名で引く（引けなければ不明=等倍）
+    category:
+      (input.raceId ? RACE_CATEGORY[input.raceId] : undefined) ??
+      RACE_NAME_CATEGORY[a.character.raceName] ??
+      '',
     baseHits: Math.max(1, Math.round(s.hits)),
     accelHits: 0,
     buffZone: 0,
@@ -1061,6 +1447,10 @@ function allyCombatant(input: BattleAllyInput, position: number): Combatant {
     forcedReviveUsed: false,
     instantReviveDone: false,
     baseMaxHp: Math.max(1, Math.round(s.hp)),
+    ...parseSchedules(skills),
+    skillCache: {},
+    baseSkillCache: {},
+    skillRateCache: {},
   };
 }
 
@@ -1076,13 +1466,36 @@ interface BattleState {
   >;
   rng: () => number;
   log: string[] | null;
+  /** 祝福の発動ログを出した所持者・倍率（重複表示防止） */
+  blessingAnnounced: Record<Side, string>;
+  /** 指揮・魔力結界等の発動ログを出した所持者（重複表示防止） */
+  buffAnnounced: Record<string, string>;
   turn: number;
   /** 割り込み行動の再帰深さ（無限連携防止） */
   interruptDepth: number;
+  /**
+   * 1行動の計算中に発生したログ（救出・デスマーチ・食いしばり・状態異常等）の
+   * 保留キュー。攻撃の見出し・対象別ダメージ行を出した後にまとめて出す。
+   * 反応して行動した内容（救出・即時キュア・デスマーチ・食いしばり等）は
+   * 次の行動としてインデントなし（外側）で出し、その詳細行だけ字下げする。
+   * これが無いと、救出行がダメージ行より前に出て直前の行動（防御等）に
+   * 付いて見えてしまう。null の時は通常どおり即時出力。
+   */
+  deferredLogs: string[] | null;
+  /**
+   * 1行動分の結界消費スコープ。結界は1行動につき各種1回だけ消費し、
+   * その行動の全ヒット・全対象に1/3軽減が効く（Wiki「その攻撃で受ける
+   * ダメージを1/3」＋実機知見）。active=軽減が効いている陣営:種類、
+   * checked=この行動で判定済み（残り0で軽減なし）の陣営:種類。
+   * 追撃・反撃等の割り込み行動は新しいスコープで判定する。
+   */
+  barrierAction: { active: Set<string>; checked: Set<string> } | null;
 }
 
 function alive(list: Combatant[]): Combatant[] {
-  return list.filter((c) => c.hp > 0);
+  const out: Combatant[] = [];
+  for (const c of list) if (c.hp > 0) out.push(c);
+  return out;
 }
 
 function sideList(st: BattleState, side: Side): Combatant[] {
@@ -1090,12 +1503,31 @@ function sideList(st: BattleState, side: Side): Combatant[] {
 }
 
 function logLine(st: BattleState, text: string) {
-  if (st.log && st.log.length < 1000) st.log.push(text);
+  if (!st.log) return;
+  if (st.deferredLogs) {
+    st.deferredLogs.push(text);
+    return;
+  }
+  if (st.log.length < 1000) st.log.push(text);
+}
+
+/** 保留中の行動内ログを出す（対象別ダメージ行の後） */
+function flushDeferredLogs(st: BattleState) {
+  const pending = st.deferredLogs;
+  st.deferredLogs = null;
+  if (!pending || !st.log) return;
+  for (const line of pending) {
+    if (st.log.length < 1000) st.log.push(line);
+  }
 }
 
 /**
  * 対象別ダメージのログ（実機ログ形式）。
- * 見出し1行＋対象ごとに「◯◯にNダメージ」を1行ずつ出す。
+ * 見出し1行＋（結界・バリアの記述）＋対象ごとにダメージを1行ずつ出し、
+ * 最後に保留中の行動内ログ（救出等）を出す。
+ * 文法は対象の陣営で分ける: 敵対象は「◯◯にNダメージ」
+ * （倒した時は「◯◯にNダメージを与えて倒した」）、味方対象は
+ * 「◯◯はNダメージを受けた」（倒れた時は「◯◯はNダメージを受けて倒れた」）。
  * 同名敵は生成時にA/B等の接尾辞が付いているため区別できる。
  * 物理攻撃では対象ごとの攻撃回数・回避回数も併記する:
  *   全て回避: 「◯◯は全てかわした(N回)」（1回だけなら「◯◯はかわした」）
@@ -1111,9 +1543,21 @@ function logDamageByTarget(
   st: BattleState,
   header: string,
   perTarget: Map<Combatant, number>,
-  hitStats?: Map<Combatant, TargetHitStats>
+  hitStats?: Map<Combatant, TargetHitStats>,
+  opts: { fallen?: Set<Combatant>; barrierLog?: BarrierLog; evaded?: Combatant[] } = {}
 ) {
+  // ログ収集は1戦目のみ。2戦目以降は対象別文字列の生成自体を省く
+  if (!st.log) {
+    st.deferredLogs = null;
+    return;
+  }
+  // 行動中に保留したログ（救出等）は見出し・ダメージ行の後に出すため、
+  // ここで保留を解除してから見出しを出す
+  const pending = st.deferredLogs;
+  st.deferredLogs = null;
   logLine(st, header);
+  // 結界・バリアの記述は攻撃・詠唱の見出し直後に出す（対象別ダメージより前）
+  if (opts.barrierLog) logBarrierEvents(st, opts.barrierLog);
   // 物理攻撃は攻撃した順（hitStatsの挿入順）で出す
   const targets = new Set<Combatant>([
     ...(hitStats?.keys() ?? []),
@@ -1131,30 +1575,145 @@ function logDamageByTarget(
       continue;
     }
     const dmg = perTarget.get(target) ?? 0;
+    // その攻撃で体力が0以下になった対象は、敵なら「ダメージを与えて倒した」、
+    // 味方なら「ダメージを受けて倒れた」と出す
+    // （救出・デスマーチで蘇生した場合も含む。蘇生行はこの後に出る）
+    const fallen = opts.fallen?.has(target) ?? false;
+    const damageText =
+      target.side === 'enemy'
+        ? `${target.name}に${dmg}ダメージ${fallen ? 'を与えて倒した' : ''}`
+        : `${target.name}は${dmg}ダメージを${fallen ? '受けて倒れた' : '受けた'}`;
     if (!stats) {
-      logLine(st, `  ${target.name}に${dmg}ダメージ`);
+      logLine(st, `  ${damageText}`);
     } else if (stats.evades > 0) {
       logLine(
         st,
-        `  ${target.name}に${dmg}ダメージ(${stats.hits + stats.evades}回中${stats.hits}回命中)`
+        `  ${damageText}(${stats.hits + stats.evades}回中${stats.hits}回命中)`
       );
     } else if (stats.hits > 1) {
-      logLine(st, `  ${target.name}に${dmg}ダメージ(${stats.hits}回)`);
+      logLine(st, `  ${damageText}(${stats.hits}回)`);
     } else {
-      logLine(st, `  ${target.name}に${dmg}ダメージ`);
+      logLine(st, `  ${damageText}`);
+    }
+  }
+  // ブレス回避も行動の内側（反応行動より前）に出す
+  for (const target of opts.evaded ?? []) {
+    logLine(st, `  ${target.name}はブレスを回避した`);
+  }
+  // 救出・デスマーチ・食いしばり・状態異常等の行動内ログはダメージ行の後
+  if (pending && st.log) {
+    for (const line of pending) {
+      if (st.log.length < 1000) st.log.push(line);
+    }
+  }
+}
+
+const BARRIER_LABEL: Record<BarrierKind, string> = {
+  phys: '物理結界',
+  magic: '魔法結界',
+  breath: 'ブレス結界',
+};
+
+/** 1行動分の結界・バリア効果の集計（対象別ダメージの後ろにまとめて出す） */
+interface BarrierLogEntry {
+  kind: BarrierKind;
+  blocked: number;
+  broken: number;
+  remaining: number;
+  shieldHalved: number;
+  magicHalved: number;
+}
+type BarrierLog = Map<string, BarrierLogEntry>;
+
+interface DealtInfo {
+  /** 結界の1/3軽減が効いたか（同じ行動の2ヒット目以降も true） */
+  barrierUsed: boolean;
+  /** このヒットで結界を消費した回数（1行動につき各種最大1回） */
+  barrierConsumed: number;
+  barrierBroken: number;
+  barrierRemaining: number;
+  shieldBarrierUsed: boolean;
+  magicBarrierUsed: boolean;
+}
+
+function recordBarrierLog(
+  log: BarrierLog,
+  target: Combatant,
+  kind: BarrierKind,
+  dealt: DealtInfo
+) {
+  if (
+    dealt.barrierConsumed === 0 &&
+    dealt.barrierBroken === 0 &&
+    !dealt.shieldBarrierUsed &&
+    !dealt.magicBarrierUsed
+  ) {
+    return;
+  }
+  const key = `${target.side}:${kind}`;
+  let entry = log.get(key);
+  if (!entry) {
+    entry = {
+      kind,
+      blocked: 0,
+      broken: 0,
+      remaining: dealt.barrierRemaining,
+      shieldHalved: 0,
+      magicHalved: 0,
+    };
+    log.set(key, entry);
+  }
+  entry.blocked += dealt.barrierConsumed;
+  entry.broken += dealt.barrierBroken;
+  entry.remaining = dealt.barrierRemaining;
+  if (dealt.shieldBarrierUsed) entry.shieldHalved += 1;
+  if (dealt.magicBarrierUsed) entry.magicHalved += 1;
+}
+
+function logBarrierEvents(st: BattleState, log: BarrierLog) {
+  for (const entry of log.values()) {
+    if (entry.blocked > 0) {
+      logLine(
+        st,
+        `  しかし、${BARRIER_LABEL[entry.kind]}に阻まれた(${entry.blocked}回、残り${entry.remaining}回)`
+      );
+    }
+    if (entry.broken > 0) {
+      logLine(
+        st,
+        `  ブーストで${BARRIER_LABEL[entry.kind]}を破壊した(${entry.broken}回分)`
+      );
+    }
+    // シールド/マジックバリアは回数制限なし・戦闘中永続（Wiki防御系スキル・
+    // 戦闘データ）。結界の消費回数のような表記にしないため回数は付けない
+    if (entry.shieldHalved > 0) {
+      logLine(st, '  シールドバリアでダメージが半減した');
+    }
+    if (entry.magicHalved > 0) {
+      logLine(st, '  マジックバリアでダメージが半減した');
     }
   }
 }
 
 /** 狙われ率: 序数 i の重み 1/2^(i+1)、最後の2体は同率（Wiki隊列表） */
 function pickTarget(st: BattleState, targets: Combatant[]): Combatant | null {
-  const pool = alive(targets).sort((a, b) => a.position - b.position);
+  const pool = alive(targets);
+  // 通常は隊列順に並んでいるため、崩れている時だけ並び替える
+  for (let i = 1; i < pool.length; i++) {
+    if (pool[i].position < pool[i - 1].position) {
+      pool.sort((a, b) => a.position - b.position);
+      break;
+    }
+  }
   if (pool.length === 0) return null;
-  const weights = pool.map((_, i) => {
+  const weights: number[] = [];
+  let total = 0;
+  for (let i = 0; i < pool.length; i++) {
     const exp = i === pool.length - 1 && pool.length > 1 ? i : i + 1;
-    return 1 / Math.pow(2, exp);
-  });
-  const total = weights.reduce((x, y) => x + y, 0);
+    const w = 1 / Math.pow(2, exp);
+    weights.push(w);
+    total += w;
+  }
   let r = st.rng() * total;
   for (let i = 0; i < pool.length; i++) {
     r -= weights[i];
@@ -1242,13 +1801,67 @@ function additionalDamageBonus(hit: number, eva: number, nthHitOnTarget: number)
   return Math.max(1, mult);
 }
 
-function applyBarrier(st: BattleState, target: Combatant, kind: BarrierKind, damage: number): number {
+/**
+ * 1行動分の結界スコープを開始し、終了関数を返す。追撃・反撃等の
+ * 割り込み行動は新しいスコープで判定し、終了時に元のスコープへ戻る。
+ * reuse=true の時は既存スコープをそのまま使う（絶対零度の魔法＋眠り等、
+ * 1行動を複数経路で処理する場合）。
+ */
+function beginBarrierAction(st: BattleState, reuse = false): () => void {
+  if (reuse && st.barrierAction) return () => {};
+  const prev = st.barrierAction;
+  st.barrierAction = { active: new Set(), checked: new Set() };
+  return () => {
+    st.barrierAction = prev;
+  };
+}
+
+/**
+ * 結界の1/3軽減が効くか判定する。1行動につき各種1回だけ消費し、
+ * 軽減はその行動の全ヒット・全対象に効く。スコープ外（単発処理）では
+ * その場で1回消費する。
+ */
+function barrierReduction(
+  st: BattleState,
+  target: Combatant,
+  kind: BarrierKind
+): { active: boolean; consumed: number } {
   const store = st.barriers[target.side];
+  const scope = st.barrierAction;
+  if (!scope) {
+    if (store[kind] > 0) {
+      store[kind] -= 1;
+      return { active: true, consumed: 1 };
+    }
+    return { active: false, consumed: 0 };
+  }
+  const key = `${target.side}:${kind}`;
+  if (scope.active.has(key)) return { active: true, consumed: 0 };
+  if (scope.checked.has(key)) return { active: false, consumed: 0 };
+  scope.checked.add(key);
   if (store[kind] > 0) {
     store[kind] -= 1;
-    return damage / 3;
+    scope.active.add(key);
+    return { active: true, consumed: 1 };
   }
-  return damage;
+  return { active: false, consumed: 0 };
+}
+
+/**
+ * 鉄壁（戦士Lv15・物理）・保護（僧侶Lv15・魔法）・守護（君主Lv15・ブレス）:
+ * 所持者より後列の味方が受けるダメージを通常2/3・マスター1/2に軽減する
+ * （職業スキル定義。複数所持時の重ね掛けは未確認のため最強の1件のみ）。
+ */
+function rearGuardMult(st: BattleState, target: Combatant, kind: BarrierKind): number {
+  const skillName = kind === 'phys' ? '鉄壁' : kind === 'magic' ? '保護' : '守護';
+  let mult = 1;
+  for (const c of alive(sideList(st, target.side))) {
+    if (c.position >= target.position) continue;
+    if (hasBaseSkill(c, skillName)) {
+      mult = Math.min(mult, isMasterSkill(c, skillName) ? 1 / 2 : 2 / 3);
+    }
+  }
+  return mult;
 }
 
 function dealDamage(
@@ -1257,15 +1870,24 @@ function dealDamage(
   damage: number,
   kind: BarrierKind,
   opts: { barrierBreak?: boolean } = {}
-): { dmg: number; barrierUsed: boolean; fallen: boolean } {
+): { dmg: number; fallen: boolean } & DealtInfo {
   // ブーストが乗った攻撃は対応結界を全て破壊し、軽減効果も発動しない
+  const barrierBroken = opts.barrierBreak ? st.barriers[target.side][kind] : 0;
   if (opts.barrierBreak) st.barriers[target.side][kind] = 0;
-  const barrierUsed = !opts.barrierBreak && st.barriers[target.side][kind] > 0;
-  let dmg = opts.barrierBreak ? damage : applyBarrier(st, target, kind, damage);
+  // 結界は1行動につき各種1回だけ消費し、軽減は行動全体に効く
+  const barrier = opts.barrierBreak
+    ? { active: false, consumed: 0 }
+    : barrierReduction(st, target, kind);
+  const barrierUsed = barrier.active;
+  let dmg = barrierUsed ? damage / 3 : damage;
   if (target.defending) dmg /= 2;
   // シールドバリア: 攻撃・ブレスダメージ半減 / マジックバリア: 魔法ダメージ半減
-  if ((kind === 'phys' || kind === 'breath') && target.shieldBarrier) dmg *= 0.5;
-  if (kind === 'magic' && target.magicBarrier) dmg *= 0.5;
+  const shieldBarrierUsed =
+    (kind === 'phys' || kind === 'breath') && target.shieldBarrier;
+  const magicBarrierUsed = kind === 'magic' && target.magicBarrier;
+  if (shieldBarrierUsed) dmg *= 0.5;
+  if (magicBarrierUsed) dmg *= 0.5;
+  dmg *= rearGuardMult(st, target, kind);
   dmg = Math.max(0, Math.floor(dmg));
   // 食いしばり: HP2以上から死亡するダメージを受けた時、確率でHP1残る
   // （[戦姫Lv100]最後の戦士は確定、[盗賊Lv70]危機回避は運×1.0%/マスター運×1.2%）
@@ -1277,7 +1899,7 @@ function dealDamage(
         );
     if (rate > 0 && st.rng() * 100 < rate) {
       dmg = target.hp - 1;
-      logLine(st, `  ${target.name}は食いしばった（HP1）`);
+      logLine(st, `${target.name}は食いしばった（HP1）`);
     }
   }
   target.hp = Math.max(0, target.hp - dmg);
@@ -1288,7 +1910,16 @@ function dealDamage(
     if (tryDeathmarch(st, target)) fallen = false;
     else tryRescue(st, target);
   }
-  return { dmg, barrierUsed, fallen };
+  return {
+    dmg,
+    barrierUsed,
+    barrierConsumed: barrier.consumed,
+    barrierBroken,
+    barrierRemaining: st.barriers[target.side][kind],
+    shieldBarrierUsed,
+    magicBarrierUsed,
+    fallen,
+  };
 }
 
 /** 回復結界: 所持者が生存している間、全ての回復量が2.0倍（マスター2.4倍） */
@@ -1324,7 +1955,7 @@ function tryDeathmarch(st: BattleState, fallen: Combatant): boolean {
   fallen.hp = Math.max(1, Math.floor(fallen.maxHp * 0.05));
   fallen.asleep = false;
   fallen.confused = false;
-  logLine(st, `  ${fallen.name}はデスマーチで蘇生した（HP${fallen.hp}）`);
+  logLine(st, `${fallen.name}はデスマーチで蘇生した（HP${fallen.hp}）`);
   return true;
 }
 
@@ -1335,25 +1966,85 @@ function tryRescue(st: BattleState, fallen: Combatant) {
   for (const r of rescuers) {
     // [僧侶Lv70]救出は僧侶魔法使用率で発動判定、マスターは必ず発動
     if (!r.rescueGuaranteed && st.rng() * 100 >= r.rates.priestPct) continue;
-    const healSpell = ['フルヒール', 'ヒールプラス', 'パーティヒール', 'ヒール'].find(
+    // 救出で使う回復魔法の選択順はWiki未明記。パーティヒール救出は
+    // 複数の倒れた仲間をまとめて救出し、倒れなかった仲間も回復する
+    // 全体効果のため、全体救出が成立するパーティヒール優先で近似する
+    const healSpell = ['パーティヒール', 'フルヒール', 'ヒールプラス', 'ヒール'].find(
       (n) => r.priestSpells.includes(n) && (r.spellUses[n] ?? 0) > 0
     );
     if (!healSpell) continue;
     consumeSpell(st, r, healSpell);
     // [戦術]瞬間蘇生: 救出で行動回数が消費されない（残行動は必要）
     if (!hasSkill(r, '瞬間蘇生')) r.actionsLeft -= 1;
-    const amount =
-      healSpell === 'フルヒール'
-        ? fallen.maxHp
-        : (r.heal + 50) *
-          randA(st.rng, r.base.luk) *
-          r.magPower *
-          (healSpell === 'ヒールプラス' ? 2.5 : 1) *
-          healBarrierMult(st, r.side);
+    const healAmount = () =>
+      (r.heal + 50) *
+      randA(st.rng, r.base.luk) *
+      r.magPower *
+      (healSpell === 'ヒールプラス' ? 2.5 : 1) *
+      spellMultRoll(st, r, healSpell) *
+      // 祝福・魔法威力増幅・魔力結界はいずれも「魔法威力」バフで、
+      // 魔法威力は回復魔法の回復量にも掛かる（Wiki Glossary）
+      blessingMult(st, r) *
+      st.amplify[r.side].magic *
+      magicBarrierMult(st, r) *
+      healBarrierMult(st, r.side);
+    if (healSpell === 'パーティヒール') {
+      // 全体救出: 倒れている全員を蘇生し、生存者（使用者含む）も回復する。
+      // 回復量は通常のパーティヒールと同じく対象ごとにロールする
+      const revived: string[] = [];
+      const healed: string[] = [];
+      for (const c of sideList(st, r.side)) {
+        const amount = Math.floor(healAmount());
+        if (c.hp <= 0) {
+          c.hp = Math.min(c.maxHp, Math.max(1, amount));
+          revived.push(`${c.name}はHP${c.hp}回復して生き返った`);
+        } else if (c.hp < c.maxHp) {
+          const before = c.hp;
+          c.hp = Math.min(c.maxHp, c.hp + amount);
+          if (c.hp > before) healed.push(`${c.name}は${c.hp - before}回復した`);
+        }
+      }
+      logLine(st, `${r.name}の救出！（パーティヒール）`);
+      for (const line of revived) logLine(st, `  ${line}`);
+      for (const line of healed) logLine(st, `  ${line}`);
+      return;
+    }
+    const amount = healSpell === 'フルヒール' ? fallen.maxHp : healAmount();
     fallen.hp = Math.min(fallen.maxHp, Math.max(1, Math.floor(amount)));
-    logLine(st, `  ${r.name}の救出！ ${fallen.name}がHP${fallen.hp}で蘇生`);
+    logLine(st, `${r.name}の救出！`);
+    logLine(st, `  ${fallen.name}はHP${fallen.hp}回復して生き返った`);
     return;
   }
+}
+
+/**
+ * キュアの全体効果（Wiki魔法一覧）: パーティ全員の状態異常を治す。
+ * 治せるのは1人につき1つまでで、眠り・混乱の両方ならランダムに片方。
+ * 治った対象と状態名の一覧を返す（ログ用）。
+ */
+function cureParty(st: BattleState, actor: Combatant): string[] {
+  const cured: string[] = [];
+  for (const c of alive(sideList(st, actor.side))) {
+    if (!c.asleep && !c.confused) continue;
+    let status: string;
+    if (c.asleep && c.confused) {
+      if (st.rng() < 0.5) {
+        c.asleep = false;
+        status = '眠り';
+      } else {
+        c.confused = false;
+        status = '混乱';
+      }
+    } else if (c.asleep) {
+      c.asleep = false;
+      status = '眠り';
+    } else {
+      c.confused = false;
+      status = '混乱';
+    }
+    cured.push(`${c.name}の${status}が治った`);
+  }
+  return cured;
 }
 
 /** 即時キュア: 味方が状態異常になった時、僧侶魔法使用率で即座にキュア（回数消費） */
@@ -1372,17 +2063,19 @@ function tryInstantCure(st: BattleState, target: Combatant) {
   for (const curer of curers) {
     if (st.rng() * 100 >= curer.rates.priestPct) continue;
     consumeSpell(st, curer, 'キュア');
-    if (target.asleep && target.confused) {
-      if (st.rng() < 0.5) target.asleep = false;
-      else target.confused = false;
-    } else if (target.asleep) target.asleep = false;
-    else target.confused = false;
-    logLine(st, `  ${curer.name}の即時キュア: ${target.name}が回復`);
+    // キュア自体は全体効果なので、即時キュアでも全員の状態異常を治す
+    const cured = cureParty(st, curer);
+    logLine(st, `${curer.name}の即時キュア`);
+    for (const line of cured) logLine(st, `  ${line}`);
     return;
   }
 }
 
-/** 結界が効いた攻撃は状態異常確率も1/3（Wiki結界）。既に消費済みならそのまま1/3 */
+/**
+ * 結界が効いた攻撃は状態異常確率も1/3（Wiki結界）。ダメージ側で既に
+ * 軽減が効いていればそのまま1/3。そうでなければ結界判定を行い、
+ * 消費は1行動につき各種1回まで（スリープクラウドの全対象で共有）。
+ */
 function barrierStatusFactor(
   st: BattleState,
   target: Combatant,
@@ -1391,11 +2084,7 @@ function barrierStatusFactor(
 ): number {
   if (!barrierKind) return 1;
   if (barrierAlreadyUsed) return 1 / 3;
-  if (st.barriers[target.side][barrierKind] > 0) {
-    st.barriers[target.side][barrierKind] -= 1;
-    return 1 / 3;
-  }
-  return 1;
+  return barrierReduction(st, target, barrierKind).active ? 1 / 3 : 1;
 }
 
 /**
@@ -1476,6 +2165,92 @@ function consumeSpell(st: BattleState, actor: Combatant, spell: string) {
   actor.spellUses[spell] = Math.max(0, (actor.spellUses[spell] ?? 1) - 1);
 }
 
+/**
+ * 回数回復の対象になる呪文（残り回数が上限未満のもの）。
+ * アタックアップ・シールドバリア・マジックバリアは使用可能回数の
+ * 概念が無いため対象外（Wiki防御系スキル・戦闘データ）。
+ * 知の扉の+1は上限を増やさないため、1回使っただけでは対象にならない。
+ */
+const NO_COUNT_SPELLS = new Set(['アタックアップ', 'シールドバリア', 'マジックバリア']);
+function recoverableSpells(c: Combatant): string[] {
+  return Object.keys(c.spellUses).filter(
+    (name) => !NO_COUNT_SPELLS.has(name) && c.spellUses[name] < (c.spellUseCaps[name] ?? 1)
+  );
+}
+
+/** 敵マスター原文に併記された率（例: 祈り(12.5%)）があれば優先する */
+function embeddedRate(c: Combatant, name: string, fallback: number): number {
+  const label = baseSkillLabel(c, name) ?? '';
+  const m = label.match(cachedRegExp(`${name}\\((\\d+(?:\\.\\d+)?)[%％]\\)`));
+  return m ? Number(m[1]) : fallback;
+}
+
+/**
+ * [信者Lv99]祈り（Wiki戦闘データ・Glossary）: 毎ターン開始時に発動し、
+ * 味方全員の全ての魔法について、残り回数が減っている場合にそれぞれ
+ * 精神×0.5%の確率で1回分回復する（魔法ごとに個別判定）。
+ * 複数所持時の重複可否は未確認のため所持者ごとに判定する近似。
+ */
+function processPrayer(st: BattleState, side: Side) {
+  const party = alive(sideList(st, side));
+  for (const holder of party) {
+    if (!hasBaseSkill(holder, '祈り')) continue;
+    const rate = Math.min(100, embeddedRate(holder, '祈り', holder.base.spr * 0.5));
+    let recovered = 0;
+    for (const c of party) {
+      for (const name of recoverableSpells(c)) {
+        if (st.rng() * 100 < rate) {
+          c.spellUses[name] += 1;
+          recovered += 1;
+        }
+      }
+    }
+    if (recovered > 0) {
+      logLine(st, `${holder.name}の祈り`);
+      logLine(st, `  パーティメンバーの呪文回数が${recovered}回分回復した`);
+    }
+  }
+}
+
+/**
+ * 物理攻撃が命中した時の呪文回数回復（Wiki戦闘データ・Glossary）。
+ * - [魔法使いLv30]魔力吸収: 全ての魔法の使用可能回数を上限まで回復。
+ *   アンチ・ヒーリングでも発動する（Wiki戦闘データ）。
+ * - [戦術]吸精: 残り回数の減っている魔法からランダムに1種類を選び、
+ *   精神×1.0%の確率で1回分回復。アンチ・ヒーリングでの発動は
+ *   未確認のため物理攻撃のみとする。
+ * 割り込み物理（追撃・反撃等）での発動可否は未確認のため、
+ * 物理行動ごとに判定する近似。
+ */
+function processSpellRecoveryOnHit(
+  st: BattleState,
+  actor: Combatant,
+  opts: { antiHealing?: boolean } = {}
+) {
+  if (actor.hp <= 0) return;
+  if (hasBaseSkill(actor, '魔力吸収')) {
+    let recovered = 0;
+    for (const name of recoverableSpells(actor)) {
+      recovered += (actor.spellUseCaps[name] ?? 1) - actor.spellUses[name];
+      actor.spellUses[name] = actor.spellUseCaps[name] ?? 1;
+    }
+    if (recovered > 0) {
+      logLine(st, `  ${actor.name}の魔力吸収: 呪文回数が上限まで回復した`);
+    }
+  }
+  if (!opts.antiHealing && hasBaseSkill(actor, '吸精')) {
+    const candidates = recoverableSpells(actor);
+    if (candidates.length > 0) {
+      const rate = Math.min(100, embeddedRate(actor, '吸精', actor.base.spr * 1.0));
+      if (st.rng() * 100 < rate) {
+        const name = candidates[Math.floor(st.rng() * candidates.length)];
+        actor.spellUses[name] += 1;
+        logLine(st, `  ${actor.name}の吸精: ${name}の回数が1回分回復した`);
+      }
+    }
+  }
+}
+
 /** 物理攻撃1行動の結果（追撃・反撃・再攻撃の判定に使う） */
 interface PhysResult {
   crit: boolean;
@@ -1539,7 +2314,7 @@ function parryRate(target: Combatant, attacker: Combatant): number {
   const bonus = (needle: string) => {
     let sum = 0;
     for (const s of target.skills) {
-      const m = s.match(new RegExp(`\\[\\+(\\d+(?:\\.\\d+)?)%\\]${needle}成功率上昇`));
+      const m = s.match(cachedRegExp(`\\[\\+(\\d+(?:\\.\\d+)?)%\\]${needle}成功率上昇`));
       if (m) sum += Number(m[1]);
     }
     return sum;
@@ -1598,12 +2373,27 @@ function physicalAttack(
   foes: Combatant[],
   opts: PhysOptions = {}
 ): PhysResult {
+  // 結界消費は1行動につき各種1回まで（全ヒットに軽減が効く）
+  const endBarrierAction = beginBarrierAction(st);
+  try {
+    return physicalAttackInner(st, actor, foes, opts);
+  } finally {
+    endBarrierAction();
+  }
+}
+
+function physicalAttackInner(
+  st: BattleState,
+  actor: Combatant,
+  foes: Combatant[],
+  opts: PhysOptions = {}
+): PhysResult {
   const kind = opts.kind ?? 'normal';
   const crit = st.rng() * 100 < actor.critPct * (opts.critMult ?? 1);
   const form = formationMult(actor, sideList(st, actor.side));
   // 第4段: ブースト（HP99%以上）・戦闘中補正（指揮/覚醒/不屈/激闘）・怒り・ゾーン・加速
   const boost = boostRoll(st, actor);
-  const buffMult = battleBuffMult(st, actor) * boost.mult;
+  const buffMult = battleBuffMult(st, actor, 'phys') * boost.mult;
   const atkEff = actor.atk * (1 + actor.buffAnger / 100);
   const hitsTotal = effectiveHits(actor);
   let total = 0;
@@ -1626,6 +2416,9 @@ function physicalAttack(
   const rangedOnly = actor.ranged && !actor.melee;
   const perTargetDamage = new Map<Combatant, number>();
   const perTargetStats = new Map<Combatant, TargetHitStats>();
+  const barrierLog: BarrierLog = new Map();
+  // 行動内の救出・状態異常等のログは見出し・ダメージ行の後に出す
+  st.deferredLogs = [];
   const statsOf = (target: Combatant): TargetHitStats => {
     let s = perTargetStats.get(target);
     if (!s) {
@@ -1650,7 +2443,12 @@ function physicalAttack(
       (target.asleep ? 1 / 3 : 1) *
       (0.5 + 0.5 * (target.hp / target.maxHp));
     const hitEff =
-      actor.hit * (1 + actor.buffZone / 100) * accelHitMult(actor) * hitDecay * (opts.hitMult ?? 1);
+      actor.hit *
+      (1 + actor.buffZone / 100) *
+      accelHitMult(actor) *
+      partyHitMult(st, actor) *
+      hitDecay *
+      (opts.hitMult ?? 1);
     if (!hitChance(st, actor, target, hitEff, evaEff)) {
       result.evadedBy.add(target);
       statsOf(target).evades += 1;
@@ -1696,8 +2494,22 @@ function physicalAttack(
     // 与ダメージ補正（赤）: 攻撃威力・アタックアップ・隊列補正・
     // ダメージ減衰（ヒット数）・種族特効・戦闘中補正（指揮/覚醒/激闘/
     // ブースト等）。必殺時は必殺威力（隠れ身+30%含む）もここに含める
+    // [侍Lv15]一撃必殺: 攻撃回数1回の時、攻撃力2.0倍（マスター2.4倍）
+    // ＋Lvごとに攻撃威力+0.4%（マスター+0.6%）。加算位置は未確認のため
+    // 与ダメージ補正へ乗算する近似
+    const ichigekiMult =
+      hitsTotal === 1 && hasBaseSkill(actor, '一撃必殺')
+        ? (isMasterSkill(actor, '一撃必殺') ? 2.4 : 2) *
+          (1 + actor.level * (isMasterSkill(actor, '一撃必殺') ? 0.006 : 0.004))
+        : 1;
+    // [剣聖Lv15]連続攻撃: 減衰なしの代わりにダメージ30%減少（マスター10%減少）
+    const continuousLabel = baseSkillLabel(actor, '連続攻撃');
+    const continuousDmgMult =
+      continuousLabel?.includes('剣聖') ? (continuousLabel.includes('マスター') ? 0.9 : 0.7) : 1;
     const giveMult =
       actor.atkPower *
+      ichigekiMult *
+      continuousDmgMult *
       (actor.attackUp ? 1.6 : 1) *
       form *
       dmgDecay *
@@ -1711,14 +2523,17 @@ function physicalAttack(
     const takeMult = target.physResist * (crit ? target.critResist : 1);
     const dmg = (atkPart + addPart) * giveMult * takeMult;
     const dealt = dealDamage(st, target, dmg, 'phys', { barrierBreak: boost.active });
+    recordBarrierLog(barrierLog, target, 'phys', dealt);
     if (hasBaseSkill(actor, '加速')) actor.accelHits += 1;
     // [戦術]毒の刃: 最初にヒットした1撃のみ、確率で毒（即死）。
+    // 対象が人型か魔物の敵に対して発動する（不死のエルダー(盗)が
+    // 所持していることからも使用者分類ではなく対象分類の条件）。
     // 率は(全能力値合計-75)x0.2%、即死耐性で減衰（Wiki毒・発動率一覧）
     if (
       nthOnTarget === 1 &&
       target.hp > 0 &&
       hasBaseSkill(actor, '毒の刃') &&
-      (actor.category === '' || actor.category === '人型' || actor.category === '魔物')
+      (target.category === '' || target.category === '人型' || target.category === '魔物')
     ) {
       const embedded = (baseSkillLabel(actor, '毒の刃') ?? '').match(/毒の刃\((\d+(?:\.\d+)?)[%％]\)/);
       const poisonRate =
@@ -1740,6 +2555,26 @@ function physicalAttack(
     applyPhysicalDegradation(target);
     if (target.hp > 0 && actor.sleepAttack && !target.asleep) {
       if (sleepAttackChance(st, actor, target, 'phys', dealt.barrierUsed)) {
+        target.asleep = true;
+        logLine(st, `  ${target.name}は眠ってしまった`);
+        tryInstantCure(st, target);
+      }
+    }
+    // [魔法使いマスターLv30]魔力吸収: 物理攻撃を当てた時に確率で眠り
+    // （1HIT毎判定）。基本値=(攻撃側Lv/防御側Lv)×(魔法攻撃力/魔法防御力)
+    // ×10%に眠り耐性と結界1/3を掛ける近似（Wiki攻撃系スキル）
+    if (
+      target.hp > 0 &&
+      !target.asleep &&
+      isMasterSkill(actor, '魔力吸収')
+    ) {
+      const pct =
+        10 *
+        (actor.level / Math.max(1, target.level)) *
+        (actor.mag / Math.max(1, degraded(target.mdef, target))) *
+        (target.sleepResistPct / 100) *
+        barrierStatusFactor(st, target, 'phys', dealt.barrierUsed);
+      if (st.rng() * 100 < Math.min(95, pct)) {
         target.asleep = true;
         logLine(st, `  ${target.name}は眠ってしまった`);
         tryInstantCure(st, target);
@@ -1798,11 +2633,14 @@ function physicalAttack(
       actor.hp = Math.min(actor.maxHp, actor.hp + Math.floor(heal));
     }
   }
+  // 魔力吸収・吸精: 物理攻撃が1回以上命中したら呪文回数を回復
+  if (hitCount > 0) processSpellRecoveryOnHit(st, actor);
   logDamageByTarget(
     st,
     `${actor.name}の${opts.label ?? '物理攻撃'}${crit ? '（必殺）' : ''}: ${hitCount}/${hitsTotal}ヒット`,
     perTargetDamage,
-    perTargetStats
+    perTargetStats,
+    { fallen: result.fallen, barrierLog }
   );
   return result;
 }
@@ -1831,13 +2669,44 @@ function magicAttack(
     targetCount?: number;
     /** 対象を明示（核爆弾の敵味方全体等） */
     explicitTargets?: Combatant[];
+    /** 既存の結界スコープを共有する（絶対零度の魔法＋眠り判定） */
+    reuseBarrierAction?: boolean;
+  } = {}
+): MagicResult {
+  // 結界消費は1行動につき各種1回まで（全対象に軽減が効く）
+  const endBarrierAction = beginBarrierAction(st, opts.reuseBarrierAction);
+  try {
+    return magicAttackInner(st, actor, foes, spell, opts);
+  } finally {
+    endBarrierAction();
+  }
+}
+
+function magicAttackInner(
+  st: BattleState,
+  actor: Combatant,
+  foes: Combatant[],
+  spell: string,
+  opts: {
+    fixedTarget?: Combatant;
+    arrowCount?: number;
+    consume?: boolean;
+    label?: string;
+    powerMult?: number;
+    targetCount?: number;
+    explicitTargets?: Combatant[];
+    reuseBarrierAction?: boolean;
   } = {}
 ): MagicResult {
   const result: MagicResult = { total: 0, effected: new Set(), fallen: new Set() };
+  announceBlessing(st, actor.side);
+  // 行動内の救出・信仰等のログは見出し・ダメージ行の後に出す
+  st.deferredLogs = [];
   if (opts.consume !== false) consumeSpell(st, actor, spell);
   if (spell === 'スリープクラウド') {
     const range = Math.floor(12 + actor.level / 6);
     const targets = alive(foes).sort((a, b) => a.position - b.position).slice(0, range);
+    const barrierBefore = { ...st.barriers[foes[0]?.side ?? 'enemy'] };
     let slept = 0;
     for (const target of targets) {
       if (!target.asleep && sleepCloudChance(st, actor, target)) {
@@ -1847,11 +2716,29 @@ function magicAttack(
         tryInstantCure(st, target);
       }
     }
+    const pending = st.deferredLogs;
+    st.deferredLogs = null;
     logLine(st, `${actor.name}の${opts.label ?? 'スリープクラウド'}: ${slept}体が眠った`);
+    const barrierSide = foes[0]?.side ?? 'enemy';
+    const blocked = barrierBefore.magic - st.barriers[barrierSide].magic;
+    if (blocked > 0) {
+      logLine(
+        st,
+        `  しかし、魔法結界に阻まれた(${blocked}回、残り${st.barriers[barrierSide].magic}回)`
+      );
+    }
+    if (pending && st.log) {
+      for (const line of pending) {
+        if (st.log.length < 1000) st.log.push(line);
+      }
+    }
     return result;
   }
   const def = MAGE_SPELLS[spell];
-  if (!def) return result;
+  if (!def) {
+    flushDeferredLogs(st);
+    return result;
+  }
   const range = opts.targetCount ?? def.range(actor.level);
   let targets: Combatant[];
   if (opts.explicitTargets) {
@@ -1868,7 +2755,7 @@ function magicAttack(
   }
   const baseVal = typeof def.base === 'function' ? def.base(actor.level) : def.base;
   const addDmg = baseVal * (1 + actor.level / 20);
-  // ブースト・トランス（魔法攻撃力上昇）・戦闘中補正（指揮/覚醒/不屈/激闘）
+  // ブースト・トランス（魔法攻撃力上昇）・戦闘中補正（覚醒/不屈/激闘。指揮系は物理のみ）
   const boost = boostRoll(st, actor);
   const magEff = actor.mag * (1 + actor.buffTrance / 100);
   // 必殺魔法: [術者Lv99]所持時のみ通常の必殺率で判定（詠唱ごとに1回、
@@ -1877,10 +2764,12 @@ function magicAttack(
   // 祝福・増幅（魔法威力増幅T・属性別◯◯増幅Lv）のPT全体倍率
   const partyMagMult =
     blessingMult(st, actor) *
+    magicBarrierMult(st, actor) *
     st.amplify[actor.side].magic *
     (st.amplify[actor.side].element[def.element] ?? 1);
   let total = 0;
   const perTargetDamage = new Map<Combatant, number>();
+  const barrierLog: BarrierLog = new Map();
   for (let target of targets) {
     if (target.hp <= 0) continue;
     // マジックアロー/サンダーボルトは低確率（5%以下・詳細不明）でかばえる
@@ -1914,7 +2803,7 @@ function magicAttack(
       actor.magPower *
       spellMultRoll(st, actor, spell) *
       partyMagMult *
-      battleBuffMult(st, actor) *
+      battleBuffMult(st, actor, 'magic') *
       (critMagic
         ? actor.critPower * (hasBaseSkill(actor, '隠れ身') ? 1.3 : 1)
         : 1) *
@@ -1926,6 +2815,7 @@ function magicAttack(
     const dealt = dealDamage(st, target, Math.max(0, dmg), 'magic', {
       barrierBreak: boost.active,
     });
+    recordBarrierLog(barrierLog, target, 'magic', dealt);
     total += dealt.dmg;
     perTargetDamage.set(target, (perTargetDamage.get(target) ?? 0) + dealt.dmg);
     if (dealt.dmg > 0) result.effected.add(target);
@@ -1952,7 +2842,9 @@ function magicAttack(
     `${actor.name}の${opts.label ?? spell}${
       critMagic ? `（必殺魔法${actor.critPower.toFixed(1)}倍）` : ''
     }`,
-    perTargetDamage
+    perTargetDamage,
+    undefined,
+    { fallen: result.fallen, barrierLog }
   );
   return result;
 }
@@ -1976,10 +2868,15 @@ function breathAttack(
   const range = Math.max(1, Math.floor((actor.base.vit + 1) / 2));
   let total = 0;
   for (let n = 0; n < (opts.count ?? 1); n++) {
+    // ブレス1回分が1行動。結界消費は1回までで全対象に軽減が効く
+    // （ブレス反撃の2回分はそれぞれ別行動として判定する）
+    const endBarrierAction = beginBarrierAction(st);
     const targets = alive(foes).sort((a, b) => a.position - b.position).slice(0, range);
     const strong = !opts.noStrong && actor.hp / actor.maxHp >= 0.99 && st.rng() < 0.5;
     const perTargetDamage = new Map<Combatant, number>();
+    const barrierLog: BarrierLog = new Map();
     const evaded: Combatant[] = [];
+    st.deferredLogs = [];
     for (const target of targets) {
       // ブレス回避率: (敏捷-20)×3%＋隠れ身30%（敵マスター254件のブレス回避率と全件一致）
       const evadePct =
@@ -1994,16 +2891,17 @@ function breathAttack(
       // ×与ダメージ補正×被ダメージ補正。breathPowerに基本威力×体力倍率×
       // ブレス威力スキルを集計済み（敵はマスター値）。HP割合低下で威力低下、
       // HP99%以上で50%強烈なブレス1.8倍（先制ブレスは対象外）。
-      // 与補正は戦闘中補正（指揮/覚醒/不屈/激闘）、被補正はブレス耐性
+      // 与補正は戦闘中補正（覚醒/不屈/激闘。指揮系は物理のみ）、被補正はブレス耐性
       const dmg =
         actor.breathPower *
         randB(st.rng, actor.base.luk) *
         (actor.hp / actor.maxHp) *
         (strong ? 1.8 : 1) *
-        battleBuffMult(st, actor) *
+        battleBuffMult(st, actor, 'breath') *
         st.amplify[actor.side].breath *
         target.breathResist;
       const dealt = dealDamage(st, target, dmg, 'breath');
+      recordBarrierLog(barrierLog, target, 'breath', dealt);
       total += dealt.dmg;
       perTargetDamage.set(target, (perTargetDamage.get(target) ?? 0) + dealt.dmg);
       if (dealt.dmg > 0) result.effected.add(target);
@@ -2013,11 +2911,11 @@ function breathAttack(
     logDamageByTarget(
       st,
       `${actor.name}の${opts.label ?? (strong ? '強烈なブレス' : 'ブレス')}`,
-      perTargetDamage
+      perTargetDamage,
+      undefined,
+      { fallen: result.fallen, barrierLog, evaded }
     );
-    for (const target of evaded) {
-      logLine(st, `  ${target.name}はブレスを回避した`);
-    }
+    endBarrierAction();
   }
   result.total = total;
   return result;
@@ -2079,30 +2977,37 @@ function planPriest(st: BattleState, actor: Combatant): PriestPlan | null {
 
 function priestAction(st: BattleState, actor: Combatant, plan: PriestPlan) {
   const friends = alive(sideList(st, actor.side));
-  const healAmount = (mult: number) =>
+  const healAmount = (mult: number, spell: string) =>
     Math.floor(
       (actor.heal + 50) *
         randA(st.rng, actor.base.luk) *
         actor.magPower *
         mult *
+        spellMultRoll(st, actor, spell) *
+        // 祝福・魔法威力増幅・魔力結界はいずれも「魔法威力」バフで、
+        // 魔法威力は回復魔法の回復量にも掛かる（Wiki Glossary）
+        blessingMult(st, actor) *
+        st.amplify[actor.side].magic *
+        magicBarrierMult(st, actor) *
         healBarrierMult(st, actor.side)
     );
   switch (plan.spell) {
     case 'キュア': {
       consumeSpell(st, actor, 'キュア');
-      // 眠りと混乱の両方なら、治るのはどちらか片方（ランダム）
-      if (plan.target.asleep && plan.target.confused) {
-        if (st.rng() < 0.5) plan.target.asleep = false;
-        else plan.target.confused = false;
-      } else if (plan.target.asleep) plan.target.asleep = false;
-      else plan.target.confused = false;
-      logLine(st, `${actor.name}のキュア: ${plan.target.name}が回復`);
+      // パーティ全員の状態異常を治す（1人1つまで、Wiki魔法一覧）
+      const cured = cureParty(st, actor);
+      logLine(st, `${actor.name}のキュア`);
+      for (const line of cured) logLine(st, `  ${line}`);
       return;
     }
     case 'パーティヒール': {
       consumeSpell(st, actor, 'パーティヒール');
-      for (const c of friends) c.hp = Math.min(c.maxHp, c.hp + healAmount(1));
       logLine(st, `${actor.name}のパーティヒール`);
+      for (const c of friends) {
+        const before = c.hp;
+        c.hp = Math.min(c.maxHp, c.hp + healAmount(1, 'パーティヒール'));
+        if (c.hp > before) logLine(st, `  ${c.name}を${c.hp - before}回復`);
+      }
       return;
     }
     case 'フルヒール': {
@@ -2116,19 +3021,29 @@ function priestAction(st: BattleState, actor: Combatant, plan: PriestPlan) {
       consumeSpell(st, actor, plan.spell);
       plan.target.hp = Math.min(
         plan.target.maxHp,
-        plan.target.hp + healAmount(plan.spell === 'ヒールプラス' ? 2.5 : 1)
+        plan.target.hp + healAmount(plan.spell === 'ヒールプラス' ? 2.5 : 1, plan.spell)
       );
       logLine(st, `${actor.name}の${plan.spell}: ${plan.target.name}を回復`);
       return;
     }
     case 'シールドバリア': {
+      // 回数制限なし・戦闘中永続（Wiki防御系スキル・戦闘データ）。
+      // 使用者が倒れても消えないため陣営全員にフラグを持たせる
       for (const c of sideList(st, actor.side)) c.shieldBarrier = true;
       logLine(st, `${actor.name}のシールドバリア`);
+      logLine(
+        st,
+        '  パーティメンバー全員の物理・ブレスダメージが半減する（戦闘中永続）'
+      );
       return;
     }
     case 'マジックバリア': {
       for (const c of sideList(st, actor.side)) c.magicBarrier = true;
       logLine(st, `${actor.name}のマジックバリア`);
+      logLine(
+        st,
+        '  パーティメンバー全員の魔法ダメージが半減する（戦闘中永続）'
+      );
       return;
     }
   }
@@ -2152,23 +3067,31 @@ function defendAction(st: BattleState, actor: Combatant) {
   actor.defending = true;
   if (actor.breathKinds > 0) actor.breathUses += 1; // 1種類・1回分（上限なし）
   if (hasSkill(actor, '防御回復')) {
-    const recoverable = Object.keys(actor.spellUses).filter(
-      (n) => actor.spellUses[n] < (actor.spellUseCaps[n] ?? 1)
-    );
+    const recoverable = recoverableSpells(actor);
     if (recoverable.length > 0) {
       const name = recoverable[Math.floor(st.rng() * recoverable.length)];
       actor.spellUses[name] += 1;
     }
   }
+  const raisedBarriers: BarrierKind[] = [];
   for (const [needle, kind] of [
     ['防御結界(物理)', 'phys'],
     ['防御結界(魔法)', 'magic'],
     ['防御結界(ブレス)', 'breath'],
   ] as [string, BarrierKind][]) {
-    if (hasSkill(actor, needle)) st.barriers[actor.side][kind] += 1; // 加算ルール
+    if (hasSkill(actor, needle)) {
+      st.barriers[actor.side][kind] += 1; // 加算ルール
+      raisedBarriers.push(kind);
+    }
   }
   repairDegradation(st, actor);
   logLine(st, `${actor.name}は防御した`);
+  for (const kind of raisedBarriers) {
+    logLine(
+      st,
+      `  ${BARRIER_LABEL[kind]}を張った（残り${st.barriers[actor.side][kind]}回）`
+    );
+  }
 }
 
 /** 劣化修復機能Lv◯: Lv%〜3Lv%回復（最高Lvのみ、修復機能強化で増量） */
@@ -2393,7 +3316,8 @@ function healMagicHit(
   target: Combatant,
   kind: 'light' | 'anti',
   opts: { crit?: boolean; nthHitOnTarget?: number } = {}
-): { dmg: number; fallen: boolean } {
+): { dmg: number; fallen: boolean } & DealtInfo {
+  announceBlessing(st, actor.side);
   const coef = kind === 'light' ? 0.6 : 0.3;
   const baseVal = kind === 'light' ? 100 : 50;
   const addDmg = baseVal * (1 + actor.level / 20);
@@ -2419,8 +3343,9 @@ function healMagicHit(
     (bodyAdjusted + pierce) *
     actor.magPower *
     blessingMult(st, actor) *
+    magicBarrierMult(st, actor) *
     st.amplify[actor.side].magic *
-    battleBuffMult(st, actor) *
+    battleBuffMult(st, actor, 'magic') *
     target.magicResist;
   if (kind === 'light') dmg *= tokkoMult(actor, target);
   if (opts.crit) {
@@ -2430,7 +3355,7 @@ function healMagicHit(
       target.critResist;
   }
   const dealt = dealDamage(st, target, Math.max(0, dmg), 'magic');
-  return { dmg: dealt.dmg, fallen: dealt.fallen };
+  return { ...dealt };
 }
 
 /**
@@ -2440,27 +3365,54 @@ function healMagicHit(
  * 種族特効が効く。倒した数x5%の激闘が付与される。
  */
 function lightSlash(st: BattleState, actor: Combatant) {
+  const endBarrierAction = beginBarrierAction(st);
+  try {
+    lightSlashInner(st, actor);
+  } finally {
+    endBarrierAction();
+  }
+}
+
+function lightSlashInner(st: BattleState, actor: Combatant) {
   const foes = foesOf(st, actor);
   const hits = Math.min(99, Math.ceil(effectiveHits(actor) / 3) + 1);
   const hitsOnTarget = new Map<Combatant, number>();
   const perTargetDamage = new Map<Combatant, number>();
+  const perTargetStats = new Map<Combatant, TargetHitStats>();
+  const barrierLog: BarrierLog = new Map();
+  const fallen = new Set<Combatant>();
+  announceBlessing(st, actor.side);
+  st.deferredLogs = [];
   let total = 0;
   let kills = 0;
   let anyCrit = false;
+  let attempted = 0;
   for (let i = 0; i < hits; i++) {
     const target = pickTarget(st, foes);
     if (!target) break;
+    attempted += 1;
     const nth = (hitsOnTarget.get(target) ?? 0) + 1;
     hitsOnTarget.set(target, nth);
+    const stats = perTargetStats.get(target) ?? { hits: 0, evades: 0 };
+    stats.hits += 1;
+    perTargetStats.set(target, stats);
     const crit = st.rng() * 100 < actor.critPct;
     if (crit) anyCrit = true;
     const hit = healMagicHit(st, actor, target, 'light', { crit, nthHitOnTarget: nth });
+    recordBarrierLog(barrierLog, target, 'magic', hit);
     total += hit.dmg;
     perTargetDamage.set(target, (perTargetDamage.get(target) ?? 0) + hit.dmg);
+    if (hit.fallen) fallen.add(target);
     if (hit.fallen && target.hp <= 0) kills += 1;
   }
   if (kills > 0) actor.gekitouPct += kills * 5;
-  logDamageByTarget(st, `${actor.name}の光の斬撃: ${hits}回`, perTargetDamage);
+  logDamageByTarget(
+    st,
+    `${actor.name}の光の斬撃${anyCrit ? '（必殺）' : ''}(${attempted}回)`,
+    perTargetDamage,
+    perTargetStats,
+    { fallen, barrierLog }
+  );
   // 必殺が発動していれば味方の追撃が可能（確定仕様）
   if (anyCrit && total > 0) processCritFollows(st, actor);
 }
@@ -2485,6 +3437,19 @@ function antiHealingAttack(
   actor: Combatant,
   foes: Combatant[]
 ): PhysResult {
+  const endBarrierAction = beginBarrierAction(st);
+  try {
+    return antiHealingAttackInner(st, actor, foes);
+  } finally {
+    endBarrierAction();
+  }
+}
+
+function antiHealingAttackInner(
+  st: BattleState,
+  actor: Combatant,
+  foes: Combatant[]
+): PhysResult {
   const crit = st.rng() * 100 < actor.critPct;
   const result: PhysResult = {
     crit,
@@ -2496,8 +3461,13 @@ function antiHealingAttack(
     lastHitKilled: false,
     interrupted: false,
   };
+  announceBlessing(st, actor.side);
+  st.deferredLogs = [];
   let target = pickTarget(st, foes);
-  if (!target) return result;
+  if (!target) {
+    flushDeferredLogs(st);
+    return result;
+  }
   target = applyKabau(st, target, 60);
   const evaEff =
     degraded(target.eva * (1 + target.buffZone / 100), target) *
@@ -2506,7 +3476,12 @@ function antiHealingAttack(
   const hitEff = actor.hit * (1 + actor.buffZone / 100) * accelHitMult(actor);
   if (!hitChance(st, actor, target, hitEff, evaEff)) {
     result.evadedBy.add(target);
-    logLine(st, `${actor.name}のアンチ・ヒーリング: 外れた`);
+    logDamageByTarget(
+      st,
+      `${actor.name}のアンチ・ヒーリング${crit ? '（必殺）' : ''}`,
+      new Map(),
+      new Map([[target, { hits: 0, evades: 1 }]])
+    );
     return result;
   }
   result.hitCount = 1;
@@ -2518,7 +3493,7 @@ function antiHealingAttack(
   applyPhysicalDegradation(target);
   if (hasBaseSkill(actor, '加速')) actor.accelHits += 1;
   if (target.hp > 0 && actor.sleepAttack && !target.asleep) {
-    if (sleepAttackChance(st, actor, target, 'magic')) {
+    if (sleepAttackChance(st, actor, target, 'magic', hit.barrierUsed)) {
       target.asleep = true;
       logLine(st, `  ${target.name}は眠ってしまった`);
       tryInstantCure(st, target);
@@ -2541,9 +3516,17 @@ function antiHealingAttack(
       actor.hp = Math.min(actor.maxHp, actor.hp + Math.floor(heal));
     }
   }
-  logLine(
+  // 魔力吸収はアンチ・ヒーリングでも発動する（Wiki戦闘データ）。
+  // 吸精の発動可否は未確認のため対象外
+  processSpellRecoveryOnHit(st, actor, { antiHealing: true });
+  const barrierLog: BarrierLog = new Map();
+  recordBarrierLog(barrierLog, target, 'magic', hit);
+  logDamageByTarget(
     st,
-    `${actor.name}のアンチ・ヒーリング${crit ? '（必殺）' : ''}: ${target.name}に${hit.dmg}ダメージ`
+    `${actor.name}のアンチ・ヒーリング${crit ? '（必殺）' : ''}`,
+    new Map([[target, hit.dmg]]),
+    new Map([[target, { hits: 1, evades: 0 }]]),
+    { fallen: result.fallen, barrierLog }
   );
   return result;
 }
@@ -2586,7 +3569,7 @@ function processPreemptive(st: BattleState) {
               label: '招雷',
             });
           }
-          logLine(st, `  ${thunderCutter.name}の雷切り: ${count - landed}発を無効化`);
+          logLine(st, `${thunderCutter.name}の雷切り: ${count - landed}発を無効化`);
         } else {
           magicAttack(st, actor, foes, 'サンダーボルト', {
             consume: false,
@@ -2599,9 +3582,12 @@ function processPreemptive(st: BattleState) {
     // 絶対零度: 毎ターン確定、ブリザード対応＋スリープクラウド効果。
     // 眠った相手は1/2で即死する
     if (actor.hp > 0 && hasBaseSkill(actor, '絶対零度')) {
+      // 魔法ダメージと眠り判定は同じ1行動として結界消費を共有する
+      const endBarrierAction = beginBarrierAction(st);
       const result = magicAttack(st, actor, foes, 'ブリザード', {
         consume: false,
         label: '絶対零度',
+        reuseBarrierAction: true,
       });
       for (const target of alive(foes).sort((a, b) => a.position - b.position)) {
         if (result.effected.size > 0 && !target.asleep) {
@@ -2618,6 +3604,7 @@ function processPreemptive(st: BattleState) {
           }
         }
       }
+      endBarrierAction();
     }
     // ターン指定魔法（敵6〜12体=9体近似、対応呪文の倍率）
     const turnSpells: [string, number, string, number][] = [
@@ -3139,7 +4126,7 @@ function turnEndRevives(st: BattleState) {
           c.hp = reviveHp(c);
           c.asleep = false;
           c.confused = false;
-          logLine(st, `  ネクロマンサー: ${c.name}が蘇生した（HP${c.hp}）`);
+          logLine(st, `ネクロマンサー: ${c.name}が蘇生した（HP${c.hp}）`);
         }
       }
     }
@@ -3164,7 +4151,7 @@ function turnEndRevives(st: BattleState) {
         dead.hp = Math.min(dead.maxHp, Math.max(1, Math.floor(dead.heal)));
         dead.asleep = false;
         dead.confused = false;
-        logLine(st, `  ${holder.name}のリザレクション: ${dead.name}が蘇生した（HP${dead.hp}）`);
+        logLine(st, `${holder.name}のリザレクション: ${dead.name}が蘇生した（HP${dead.hp}）`);
       }
     }
   }
@@ -3184,36 +4171,50 @@ function turnEndRevives(st: BattleState) {
     c.confused = false;
     logLine(
       st,
-      `  ${c.name}は即時蘇生した（HP${c.hp}）${active ? ' 活性蘇生で全快' : ''}`
+      `${c.name}は即時蘇生した（HP${c.hp}）${active ? ' 活性蘇生で全快' : ''}`
     );
   }
 }
 
+/** ターン開始時の全員HP状況（前処理区切りの前に出す） */
+function logTurnStartHp(st: BattleState, turn: number) {
+  if (!st.log) return;
+  logLine(st, `── ${turn}ターン目 開始時HP ──`);
+  for (const [label, party] of [
+    ['味方', st.allies],
+    ['敵', st.enemies],
+  ] as [string, Combatant[]][]) {
+    logLine(st, `${label}:`);
+    for (const c of party) {
+      const hp = Math.max(0, Math.floor(c.hp));
+      logLine(
+        st,
+        `  (${hp}/${c.maxHp}) ${c.name}${hp <= 0 ? '（倒れている）' : ''}`
+      );
+    }
+  }
+}
+
+/**
+ * 戦闘員テンプレートの複製（1試行分）。
+ * スキル解析（正規表現・ラベル走査）はテンプレート生成時に1回だけ行い、
+ * 試行ごとに再解析しない。可変なのはスカラー値と spellUses だけなので、
+ * skills・各種耐性表・判定キャッシュ等の不変データは共有する。
+ */
+function cloneCombatant(template: Combatant): Combatant {
+  return { ...template, spellUses: { ...template.spellUses } };
+}
+
 function runBattle(
-  allyInputs: BattleAllyInput[],
-  enemyMasters: { master: EnemyMasterRecord; count: number }[],
+  allyTemplates: Combatant[],
+  enemyTemplates: Combatant[],
   rng: () => number,
   maxTurns: number,
   collectLog: boolean
 ): { outcome: 'win' | 'lose' | 'draw'; turns: number; allies: Combatant[]; log: string[] } {
-  const allies = allyInputs.map((input, i) => allyCombatant(input, i));
-  const enemies: Combatant[] = [];
-  let pos = 0;
-  // 同名敵はスロットをまたいでもA/B/C…で区別する（対象別ログ用）
-  const nameTotals = new Map<string, number>();
-  for (const { master, count } of enemyMasters) {
-    nameTotals.set(master.name, (nameTotals.get(master.name) ?? 0) + count);
-  }
-  const nameSeen = new Map<string, number>();
-  for (const { master, count } of enemyMasters) {
-    for (let i = 0; i < count; i++) {
-      const seen = nameSeen.get(master.name) ?? 0;
-      nameSeen.set(master.name, seen + 1);
-      const suffix =
-        (nameTotals.get(master.name) ?? 0) > 1 ? String.fromCharCode(65 + seen) : '';
-      enemies.push(enemyCombatant(master, pos++, suffix));
-    }
-  }
+  const allies = allyTemplates.map(cloneCombatant);
+  const enemies = enemyTemplates.map(cloneCombatant);
+  const all = [...allies, ...enemies];
   const st: BattleState = {
     allies,
     enemies,
@@ -3227,8 +4228,12 @@ function runBattle(
     },
     rng,
     log: collectLog ? [] : null,
+    blessingAnnounced: { ally: '', enemy: '' },
+    buffAnnounced: {},
     turn: 0,
     interruptDepth: 0,
+    deferredLogs: null,
+    barrierAction: null,
   };
 
   // [戦術]知の扉: 味方全員の全呪文の初期使用回数を上限無視で+1
@@ -3242,73 +4247,124 @@ function runBattle(
 
   for (let turn = 1; turn <= maxTurns; turn++) {
     st.turn = turn;
-    logLine(st, `--- ${turn}ターン目 ---`);
-    // 10ターン目に呪文使用回数+1回復
+    // ログは開始時HP／前処理（バフ・結界・増幅・先制行動）／本処理
+    // （通常行動）／終了処理（全体回復・蘇生等）に区切る。先制行動は
+    // 実機ログでもターン前処理の並び（増幅の後・通常行動の前）に出る
+    // ため前処理側。HP状況は前処理の前に出す
+    logTurnStartHp(st, turn);
+    logLine(st, `── ${turn}ターン目 前処理 ──`);
+    // ターン前処理は味方→敵の順に、各陣営の中で実機の並び
+    // （指揮→祝福→魔力結界→回復結界→単騎突撃→知の扉→
+    // フィールド/結界→増幅）で処理する。敵の祝福が味方の前処理に
+    // 混ざらないように陣営ごとに分ける（46F実機ログ準拠）
+    // 10ターン目に呪文使用回数+1回復（回数概念の無い呪文は対象外）
     if (turn === 10) {
-      for (const c of [...allies, ...enemies]) {
-        for (const name of Object.keys(c.spellUses)) {
-          c.spellUses[name] = Math.min(c.spellUseCaps[name] ?? 1, c.spellUses[name] + 1);
+      for (const c of all) {
+        for (const name of recoverableSpells(c)) {
+          c.spellUses[name] += 1;
         }
       }
     }
-    // 増幅バフ: 数字のターン開始時に発動しPT全体・永続・上位で上書き。
-    // 魔法威力増幅T5=1.6/T10=2.0/T15=3.0/T20=5.0、
-    // ◯◯増幅Lv1=1.3/Lv2=2.0/Lv3=2.8（属性別）、
-    // ブレス増幅Lv1=1.3/Lv2=2.0/Lv3=2.8/Lv5=3.0/Lv10=5.0/Lv20=10.0。
-    // 所持者が発動ターン開始時に生存している場合のみ発動する近似
-    for (const c of [...allies, ...enemies]) {
-      if (c.hp <= 0) continue;
-      const amp = st.amplify[c.side];
-      for (const label of c.skills) {
-        const t = label.match(/魔法威力増幅T(\d+)/);
-        if (t && Number(t[1]) === turn) {
-          const mult = ({ 5: 1.6, 10: 2, 15: 3, 20: 5 } as Record<number, number>)[
-            Number(t[1])
-          ];
-          if (mult) amp.magic = Math.max(amp.magic, mult);
-        }
-        const el = label.match(/(魔矢|炎撃|冷撃|雷撃|核撃)増幅Lv(\d+)/);
-        if (el && Number(el[2]) === turn) {
-          const mult = ({ 1: 1.3, 2: 2, 3: 2.8 } as Record<number, number>)[
-            Number(el[2])
-          ];
-          if (mult) amp.element[el[1]] = Math.max(amp.element[el[1]] ?? 1, mult);
-        }
-        const br = label.match(/ブレス増幅Lv(\d+)/);
-        if (br && Number(br[1]) === turn) {
-          const mult = (
-            { 1: 1.3, 2: 2, 3: 2.8, 5: 3, 10: 5, 20: 10 } as Record<number, number>
-          )[Number(br[1])];
-          if (mult) amp.breath = Math.max(amp.breath, mult);
+    for (const [side, party] of [
+      ['ally', allies],
+      ['enemy', enemies],
+    ] as [Side, Combatant[]][]) {
+      // [信者Lv99]祈り: 毎ターン開始時に味方全員の呪文回数を回復判定
+      processPrayer(st, side);
+      announceCommand(st, side);
+      announceBlessing(st, side);
+      announcePartyBuffs(st, side);
+      if (turn === 1) {
+        const holder = pickBuffHolder(
+          party.filter((c) => c.hp > 0 && hasSkill(c, '知の扉'))
+        );
+        if (holder) {
+          logLine(st, `${holder.name}の知の扉`);
+          logLine(st, '  パーティメンバー全員の呪文回数が1回増えた');
         }
       }
-    }
-    // 自動結界Lv◯: ◯ターン目に◯枚（近似解釈）
-    for (const c of [...allies, ...enemies]) {
-      if (c.hp <= 0) continue;
-      for (const [needle, kind] of [
-        ['物理結界Lv', 'phys'],
-        ['魔法結界Lv', 'magic'],
-        ['ブレス結界Lv', 'breath'],
-      ] as [string, BarrierKind][]) {
-        for (const s of c.skills) {
-          const m = s.match(new RegExp(`${needle}(\\d+)`));
-          if (m && Number(m[1]) === turn) {
-            const store = st.barriers[c.side];
-            store[kind] = Math.max(store[kind], Number(m[1]));
+      // フィールド系（Wiki防御系スキル）: 1ターン目開始時に結界10回分。
+      // 結界Lv◯と同じく、残り回数が張る回数より多い場合は発動しない上書き
+      if (turn === 1) {
+        for (const c of party) {
+          if (c.hp <= 0) continue;
+          for (const [needle, kind] of [
+            ['マテリアル・フィールド', 'phys'],
+            ['アストラル・フィールド', 'magic'],
+            ['ドラゴン・フィールド', 'breath'],
+          ] as [string, BarrierKind][]) {
+            if (hasSkill(c, needle) && st.barriers[c.side][kind] < 10) {
+              st.barriers[c.side][kind] = 10;
+              logLine(st, `${c.name}の${needle}`);
+              logLine(
+                st,
+                `  パーティメンバーは${BARRIER_LABEL[kind]}で保護された(10回)`
+              );
+            }
+          }
+        }
+      }
+      // 自動結界Lv◯: ◯ターン目に◯枚（Wiki準拠。残り回数が多い場合は発動しない）
+      for (const c of party) {
+        if (c.hp <= 0) continue;
+        for (const ev of c.autoBarriers) {
+          if (ev.turn !== turn) continue;
+          const store = st.barriers[c.side];
+          if (store[ev.kind] < ev.turn) {
+            store[ev.kind] = ev.turn;
+            logLine(st, `${c.name}の${BARRIER_LABEL[ev.kind]}lv${ev.turn}`);
+            logLine(
+              st,
+              `  パーティメンバーは${BARRIER_LABEL[ev.kind]}で保護された(${store[ev.kind]}回)`
+            );
+          }
+        }
+      }
+      // 増幅バフ: 数字のターン開始時に発動しPT全体・永続・上位で上書き。
+      // 発動後は所持者が倒れても消えない（Wiki Glossary）。
+      // 魔法威力増幅T5=1.6/T10=2.0/T15=3.0/T20=5.0、
+      // ◯◯増幅Lv1=1.3/Lv2=2.0/Lv3=2.8（属性別）、
+      // ブレス増幅Lv1=1.3/Lv2=2.0/Lv3=2.8/Lv5=3.0/Lv10=5.0/Lv20=10.0。
+      // 所持者が発動ターン開始時に生存している場合のみ発動する近似
+      // （倍率表・属性キー変換は parseSchedules で事前解析済み）
+      for (const c of party) {
+        if (c.hp <= 0) continue;
+        const amp = st.amplify[c.side];
+        for (const ev of c.amplifyEvents) {
+          if (ev.turn !== turn) continue;
+          if (ev.type === 'magic' && ev.mult > amp.magic) {
+            amp.magic = ev.mult;
+            logLine(st, `${c.name}の${ev.labelName}`);
+            logLine(st, `  パーティメンバーの魔法威力が${ev.mult}倍になった`);
+          } else if (
+            ev.type === 'element' &&
+            ev.elementKey &&
+            ev.mult > (amp.element[ev.elementKey] ?? 1)
+          ) {
+            amp.element[ev.elementKey] = ev.mult;
+            logLine(st, `${c.name}の${ev.labelName}`);
+            logLine(st, `  パーティメンバーの${ev.spellName}の威力が${ev.mult}倍になった`);
+          } else if (ev.type === 'breath' && ev.mult > amp.breath) {
+            amp.breath = ev.mult;
+            logLine(st, `${c.name}の${ev.labelName}`);
+            logLine(st, `  パーティメンバーのブレス威力が${ev.mult}倍になった`);
           }
         }
       }
     }
-    for (const c of [...allies, ...enemies]) {
+    // 幸せのウサギ所持者数（陣営ごとに生存者で数える）
+    const rabbitCount: Record<Side, number> = {
+      ally: allies.filter((x) => x.hp > 0 && hasSkill(x, '幸せのウサギ')).length,
+      enemy: enemies.filter((x) => x.hp > 0 && hasSkill(x, '幸せのウサギ')).length,
+    };
+    for (const c of all) {
       c.nitenStance = false;
       c.defending = false;
       c.actedThisTurn = false;
       c.deadAtTurnStart = c.hp <= 0;
       // 幸せのウサギ: 自分以外の生存PTメンバーが所持している数
-      c.rabbitBoosts = alive(sideList(st, c.side)).filter(
-        (x) => x !== c && hasSkill(x, '幸せのウサギ')
-      ).length;
+      c.rabbitBoosts =
+        rabbitCount[c.side] - (c.hp > 0 && hasSkill(c, '幸せのウサギ') ? 1 : 0);
       // 覚醒（(全能力値合計-98)x0.3%）・王者の咆哮（敏捷x0.5%）は毎ターン判定
       c.awakened =
         c.hp > 0 &&
@@ -3333,13 +4389,14 @@ function runBattle(
     if (alive(enemies).length === 0) return { outcome: 'win', turns: turn, allies, log: st.log ?? [] };
     if (alive(allies).length === 0) return { outcome: 'lose', turns: turn, allies, log: st.log ?? [] };
 
+    logLine(st, `── ${turn}ターン目 本処理 ──`);
     // 行動順決定: 行動ごとに速度を振る
     interface Queued {
       actor: Combatant;
       speed: number;
     }
     const queue: Queued[] = [];
-    for (const c of [...allies, ...enemies]) {
+    for (const c of all) {
       for (let i = 0; i < c.actionsLeft; i++) {
         queue.push({
           actor: c,
@@ -3375,23 +4432,22 @@ function runBattle(
       }
       // 混乱時: 物理は敵味方両方（自分含む）、魔法は味方のみ（自分含む）、ブレス無影響
       const foes = actor.confused
-        ? [...allies, ...enemies]
+        ? all
         : actor.side === 'ally'
           ? enemies
           : allies;
       executeActorAction(st, actor, foes);
     }
 
+    logLine(st, `── ${turn}ターン目 終了処理 ──`);
     // ターン終了時の発動順（Wiki）: HPダメージ→回復→タフネス等の
     // ステータス上昇→蘇生（最後）
     // 1. HPダメージスキル（[-◯%]HPダメージLv◯）: 回復より先に発動し、
     //    食いしばりは可能。救出・結界・防御は適用しない近似
-    for (const c of [...allies, ...enemies]) {
+    for (const c of all) {
       if (c.hp <= 0) continue;
-      for (const s of c.skills) {
-        const m = s.match(/\[-(\d+(?:\.\d+)?)%\]HPダメージ/);
-        if (!m) continue;
-        let dmg = Math.floor((c.maxHp * Number(m[1])) / 100);
+      for (const pct of c.hpDamagePcts) {
+        let dmg = Math.floor((c.maxHp * pct) / 100);
         if (c.hp >= 2 && dmg >= c.hp) {
           const rate = hasBaseSkill(c, '最後の戦士')
             ? 100
@@ -3402,27 +4458,24 @@ function runBattle(
         }
         c.hp = Math.max(0, c.hp - dmg);
         if (c.hp === 0 && !tryDeathmarch(st, c)) {
-          logLine(st, `  ${c.name}はHPダメージで倒れた`);
+          logLine(st, `${c.name}はHPダメージで倒れた`);
         }
       }
     }
     // 2. 回復能力・全体回復
-    for (const c of [...allies, ...enemies]) {
+    for (const c of all) {
       if (c.hp <= 0) continue;
-      for (const s of c.skills) {
-        const rec = s.match(/\[(\d+(?:\.\d+)?)%\]回復能力/);
-        if (rec) {
+      for (const ev of c.turnEndHeals) {
+        if (ev.kind === 'rec') {
           c.hp = Math.min(
             c.maxHp,
-            c.hp + Math.floor(((c.maxHp * Number(rec[1])) / 100) * healBarrierMult(st, c.side))
+            c.hp + Math.floor(((c.maxHp * ev.pct) / 100) * healBarrierMult(st, c.side))
           );
-        }
-        const all = s.match(/\[(\d+(?:\.\d+)?)%\]全体回復/);
-        if (all) {
+        } else {
           for (const f of alive(sideList(st, c.side))) {
             f.hp = Math.min(
               f.maxHp,
-              f.hp + Math.floor(((c.heal * Number(all[1])) / 100) * healBarrierMult(st, c.side))
+              f.hp + Math.floor(((c.heal * ev.pct) / 100) * healBarrierMult(st, c.side))
             );
           }
         }
@@ -3455,14 +4508,51 @@ export function babelFloorEnemies(floor: number): { master: EnemyMasterRecord; c
   return out;
 }
 
-export function runBattleMonteCarlo(
+/**
+ * モンテカルロ試行の分割実行器。
+ * 味方・敵の戦闘員テンプレート（スキル解析済み）を1回だけ作り、
+ * 試行ごとに複製して使う。step() で少しずつ進められるため、
+ * UI側で描画を挟みながら実行して画面を固まらせない。
+ * 乱数の消費順は一括実行と同一なので、同じシードで結果は変わらない。
+ */
+export interface BattleMonteCarloRunner {
+  readonly totalTrials: number;
+  readonly doneTrials: number;
+  /** 最大 maxTrials 回分進める。全試行が終わったら true */
+  step: (maxTrials: number) => boolean;
+  /** 現在までの集計結果（途中でも呼べる。trials は完了分） */
+  result: () => BattleSimResult;
+}
+
+export function createBattleMonteCarlo(
   allyInputs: BattleAllyInput[],
   options: BattleSimOptions
-): BattleSimResult {
+): BattleMonteCarloRunner {
   const trials = Math.max(1, Math.min(10000, Math.floor(options.trials)));
   const maxTurns = options.maxTurns ?? 20;
   const enemyMasters = babelFloorEnemies(options.floor);
+  const allyTemplates = allyInputs.map((input, i) => allyCombatant(input, i));
+  const enemyTemplates: Combatant[] = [];
+  {
+    let pos = 0;
+    // 同名敵はスロットをまたいでもA/B/C…で区別する（対象別ログ用）
+    const nameTotals = new Map<string, number>();
+    for (const { master, count } of enemyMasters) {
+      nameTotals.set(master.name, (nameTotals.get(master.name) ?? 0) + count);
+    }
+    const nameSeen = new Map<string, number>();
+    for (const { master, count } of enemyMasters) {
+      for (let i = 0; i < count; i++) {
+        const seen = nameSeen.get(master.name) ?? 0;
+        nameSeen.set(master.name, seen + 1);
+        const suffix =
+          (nameTotals.get(master.name) ?? 0) > 1 ? String.fromCharCode(65 + seen) : '';
+        enemyTemplates.push(enemyCombatant(master, pos++, suffix));
+      }
+    }
+  }
   const rng = mulberry32(options.seed);
+  let done = 0;
   let wins = 0;
   let losses = 0;
   let draws = 0;
@@ -3476,45 +4566,75 @@ export function runBattleMonteCarlo(
   ];
   let remainingSum = 0;
   let log: string[] = [];
-  for (let i = 0; i < trials; i++) {
-    const result = runBattle(allyInputs, enemyMasters, rng, maxTurns, Boolean(options.collectLog) && i === 0);
-    if (i === 0) log = result.log;
-    turnSum += result.turns;
-    if (result.outcome === 'win') wins += 1;
-    else if (result.outcome === 'lose') losses += 1;
-    else draws += 1;
-    result.allies.forEach((c, idx) => {
-      if (c.hp <= 0) deathCounts[idx] += 1;
-    });
-    const totalMax = result.allies.reduce((x, c) => x + c.maxHp, 0);
-    const totalHp = result.allies.reduce((x, c) => x + c.hp, 0);
-    const pct = totalMax > 0 ? (totalHp / totalMax) * 100 : 0;
-    remainingSum += pct;
-    if (result.outcome === 'win') {
-      const b = pct < 25 ? 0 : pct < 50 ? 1 : pct < 75 ? 2 : 3;
-      buckets[b].count += 1;
-    }
-  }
-  const winRate = wins / trials;
+
   return {
-    floor: options.floor,
-    trials,
-    seed: options.seed,
-    wins,
-    losses,
-    draws,
-    winRate,
-    winRateStdErrPct: Math.sqrt((winRate * (1 - winRate)) / trials) * 100,
-    avgTurns: turnSum / trials,
-    deathRatePct: allyInputs.map((input, i) => ({
-      name: input.name,
-      pct: (deathCounts[i] / trials) * 100,
-    })),
-    remainingHpBuckets: buckets,
-    avgRemainingHpPct: remainingSum / trials,
-    enemyNames: enemyMasters.map(({ master, count }) => `${master.name}×${count}`),
-    log,
-    approximations: BATTLE_SIM_APPROXIMATIONS,
-    unimplemented: BATTLE_SIM_UNIMPLEMENTED,
+    totalTrials: trials,
+    get doneTrials() {
+      return done;
+    },
+    step(maxTrials: number): boolean {
+      const until = Math.min(trials, done + Math.max(1, Math.floor(maxTrials)));
+      while (done < until) {
+        const result = runBattle(
+          allyTemplates,
+          enemyTemplates,
+          rng,
+          maxTurns,
+          Boolean(options.collectLog) && done === 0
+        );
+        if (done === 0) log = result.log;
+        done += 1;
+        turnSum += result.turns;
+        if (result.outcome === 'win') wins += 1;
+        else if (result.outcome === 'lose') losses += 1;
+        else draws += 1;
+        result.allies.forEach((c, idx) => {
+          if (c.hp <= 0) deathCounts[idx] += 1;
+        });
+        const totalMax = result.allies.reduce((x, c) => x + c.maxHp, 0);
+        const totalHp = result.allies.reduce((x, c) => x + c.hp, 0);
+        const pct = totalMax > 0 ? (totalHp / totalMax) * 100 : 0;
+        remainingSum += pct;
+        if (result.outcome === 'win') {
+          const b = pct < 25 ? 0 : pct < 50 ? 1 : pct < 75 ? 2 : 3;
+          buckets[b].count += 1;
+        }
+      }
+      return done >= trials;
+    },
+    result(): BattleSimResult {
+      const n = Math.max(1, done);
+      const winRate = wins / n;
+      return {
+        floor: options.floor,
+        trials: done,
+        seed: options.seed,
+        wins,
+        losses,
+        draws,
+        winRate,
+        winRateStdErrPct: Math.sqrt((winRate * (1 - winRate)) / n) * 100,
+        avgTurns: turnSum / n,
+        deathRatePct: allyInputs.map((input, i) => ({
+          name: input.name,
+          pct: (deathCounts[i] / n) * 100,
+        })),
+        remainingHpBuckets: buckets.map((b) => ({ ...b })),
+        avgRemainingHpPct: remainingSum / n,
+        enemyNames: enemyMasters.map(({ master, count }) => `${master.name}×${count}`),
+        log,
+        approximations: BATTLE_SIM_APPROXIMATIONS,
+        unimplemented: BATTLE_SIM_UNIMPLEMENTED,
+      };
+    },
   };
+}
+
+export function runBattleMonteCarlo(
+  allyInputs: BattleAllyInput[],
+  options: BattleSimOptions
+): BattleSimResult {
+  const runner = createBattleMonteCarlo(allyInputs, options);
+  runner.step(runner.totalTrials);
+  return runner.result();
 }

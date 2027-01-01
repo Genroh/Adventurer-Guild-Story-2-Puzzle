@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Swords } from 'lucide-react';
 import {
+  createBattleMonteCarlo,
   normalizeActionRates,
-  runBattleMonteCarlo,
   type BattleAllyInput,
   type BattleSimResult,
 } from '../utils/battleSim';
@@ -26,6 +26,16 @@ export function BattleSimPanel({ allies, partyName, onActionRatesChange }: Battl
   const [seed, setSeed] = useState(1);
   const [result, setResult] = useState<BattleSimResult | null>(null);
   const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const cancelRef = useRef(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      cancelRef.current = true;
+      if (timerRef.current != null) window.clearTimeout(timerRef.current);
+    },
+    []
+  );
   const [showLog, setShowLog] = useState(false);
   const [showNotes, setShowNotes] = useState(false);
 
@@ -42,16 +52,43 @@ export function BattleSimPanel({ allies, partyName, onActionRatesChange }: Battl
   function handleRun() {
     if (!canRun) return;
     setRunning(true);
-    // 描画を挟んでから同期計算（1000回程度を想定）
-    window.setTimeout(() => {
-      try {
-        setResult(
-          runBattleMonteCarlo(allies, { floor, trials, seed, collectLog: true })
-        );
-      } finally {
+    cancelRef.current = false;
+    // 分割実行: 1フレーム分（約12ms）ずつ進めて描画を挟み、
+    // 1000回・10000回でも画面が固まらないようにする。
+    // 乱数の消費順は一括実行と同一で、同じシードで結果は変わらない
+    const runner = createBattleMonteCarlo(allies, {
+      floor,
+      trials,
+      seed,
+      collectLog: true,
+    });
+    setProgress({ done: 0, total: runner.totalTrials });
+    const chunk = () => {
+      if (cancelRef.current) {
         setRunning(false);
+        setProgress(null);
+        return;
       }
-    }, 30);
+      const started = performance.now();
+      let finished = false;
+      while (!finished && performance.now() - started < 12) {
+        finished = runner.step(10);
+      }
+      setProgress({ done: runner.doneTrials, total: runner.totalTrials });
+      if (finished) {
+        setResult(runner.result());
+        setRunning(false);
+        setProgress(null);
+        timerRef.current = null;
+      } else {
+        timerRef.current = window.setTimeout(chunk, 0);
+      }
+    };
+    timerRef.current = window.setTimeout(chunk, 30);
+  }
+
+  function handleCancel() {
+    cancelRef.current = true;
   }
 
   const selectClass =
@@ -112,6 +149,21 @@ export function BattleSimPanel({ allies, partyName, onActionRatesChange }: Battl
         >
           {running ? '計算中…' : 'シミュレーション実行'}
         </button>
+        {running && (
+          <button
+            type="button"
+            onClick={handleCancel}
+            className="rounded-lg border border-white/10 bg-[#0F1620] px-4 py-2 text-sm font-semibold text-slate-200 transition hover:bg-[#1B2534]"
+          >
+            キャンセル
+          </button>
+        )}
+        {running && progress && (
+          <span className="text-xs text-slate-400">
+            {progress.done.toLocaleString()} / {progress.total.toLocaleString()}回
+            （{Math.floor((progress.done / Math.max(1, progress.total)) * 100)}%）
+          </span>
+        )}
         {allies.length === 0 && (
           <span className="text-xs text-amber-200">PTにメンバーを入れてください</span>
         )}

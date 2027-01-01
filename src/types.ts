@@ -138,6 +138,8 @@ export interface RaceDef {
   /** 性別選択肢（基本能力値が男女で違う種族のみ2件） */
   sexes: CharacterSex[];
   skills: SkillEntry[];
+  /** 種族スキル（Lv50/99等。戦闘シミュレーターで処理済みのものだけ付与する） */
+  raceSkills?: { level: number; label: string }[];
   note: string;
 }
 

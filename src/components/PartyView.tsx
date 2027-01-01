@@ -1287,6 +1287,7 @@ export function PartyView({
                   classNames,
                   mainClassId: normalizeClassId(member.build.mainClassId),
                   subClassId: normalizeClassId(member.build.subClassId),
+                  raceId: member.build.npcId ? undefined : member.build.raceId,
                   actionRates: member.build.actionRates,
                   buildId: member.build.id,
                   analysis: member.analysis,
